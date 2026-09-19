@@ -221,6 +221,7 @@ def ingest_schedules(
         ingestion_run_id = create_ingestion_run(
             connection,
             source_id=source_id,
+            dataset_name="schedules",
             seasons=normalized_seasons,
             started_at=started_at,
         )
