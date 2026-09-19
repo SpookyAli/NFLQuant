@@ -63,3 +63,35 @@ def build_kickoff_at(
     )
 
     return eastern.astimezone(UTC)
+
+def normalize_neutral_site(
+    location: str | None,
+) -> bool:
+    """Map the NFLverse location field to canonical neutral-site status."""
+
+    if location == "Home":
+        return False
+
+    if location == "Neutral":
+        return True
+
+    raise ValueError(
+        f"Unsupported NFLverse location: {location}"
+    )
+
+
+def derive_game_status(
+    home_score: int | None,
+    away_score: int | None,
+) -> str:
+    """Derive canonical game status from NFLverse score availability."""
+
+    if home_score is None and away_score is None:
+        return "scheduled"
+
+    if home_score is not None and away_score is not None:
+        return "final"
+
+    raise ValueError(
+        "NFLverse game has a partially populated score."
+    )
