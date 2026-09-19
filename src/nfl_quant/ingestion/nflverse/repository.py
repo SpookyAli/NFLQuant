@@ -47,7 +47,7 @@ CREATE_INGESTION_RUN_SQL = text(
     )
     VALUES (
         :source_id,
-        'schedules',
+        :dataset_name,
         'running',
         :started_at,
         CAST(:parameters AS jsonb)
@@ -55,7 +55,6 @@ CREATE_INGESTION_RUN_SQL = text(
     RETURNING ingestion_run_id
     """
 )
-
 
 INSERT_SCHEDULE_SQL = text(
     """
@@ -152,11 +151,12 @@ MARK_FAILED_SQL = text(
     """
     UPDATE meta.ingestion_run
     SET
-        status = 'failed',
+        status = :status,
         finished_at = :finished_at,
         records_extracted = :records_extracted,
-        records_inserted = 0,
+        records_inserted = :records_inserted,
         records_updated = 0,
+        records_rejected = 0,
         error_message = :error_message
     WHERE ingestion_run_id = :ingestion_run_id
     """
@@ -173,10 +173,16 @@ def create_ingestion_run(
     connection: Connection,
     *,
     source_id: int,
+    dataset_name: str,
     seasons: Sequence[int],
     started_at: datetime,
 ) -> int:
     """Create a running ingestion record."""
+
+    if not dataset_name.strip():
+        raise ValueError(
+            "dataset_name must not be empty."
+        )
 
     parameters = canonical_json(
         {"seasons": list(seasons)}
@@ -186,6 +192,7 @@ def create_ingestion_run(
         CREATE_INGESTION_RUN_SQL,
         {
             "source_id": source_id,
+            "dataset_name": dataset_name,
             "started_at": started_at,
             "parameters": parameters,
         },
@@ -249,15 +256,24 @@ def mark_ingestion_failed(
     records_extracted: int | None,
     error_message: str,
     finished_at: datetime,
+    records_inserted: int = 0,
 ) -> None:
-    """Mark an ingestion run as failed."""
+    """Mark an ingestion run as failed or partially completed."""
+
+    status = (
+        "partial"
+        if records_inserted > 0
+        else "failed"
+    )
 
     connection.execute(
         MARK_FAILED_SQL,
         {
             "ingestion_run_id": ingestion_run_id,
+            "status": status,
             "finished_at": finished_at,
             "records_extracted": records_extracted,
+            "records_inserted": records_inserted,
             "error_message": error_message[:4000],
         },
     )
