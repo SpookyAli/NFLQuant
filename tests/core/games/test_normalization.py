@@ -6,7 +6,9 @@ import pytest
 
 from nfl_quant.core.games.normalization import (
     build_kickoff_at,
+    derive_game_status,
     normalize_game_type,
+    normalize_neutral_site,
 )
 
 
@@ -74,3 +76,54 @@ def test_kickoff_converts_eastern_standard_time_to_utc() -> None:
         0,
         tzinfo=UTC,
     )
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("Home", False),
+        ("Neutral", True),
+    ],
+)
+def test_location_normalization(
+    location: str,
+    expected: bool,
+) -> None:
+    assert normalize_neutral_site(location) is expected
+
+
+def test_unknown_location_is_rejected() -> None:
+    with pytest.raises(
+        ValueError,
+        match="Unsupported NFLverse location",
+    ):
+        normalize_neutral_site("UNKNOWN")
+
+
+def test_completed_scores_produce_final_status() -> None:
+    assert derive_game_status(24, 17) == "final"
+
+
+def test_missing_scores_produce_scheduled_status() -> None:
+    assert derive_game_status(None, None) == "scheduled"
+
+
+@pytest.mark.parametrize(
+    ("home_score", "away_score"),
+    [
+        (24, None),
+        (None, 17),
+    ],
+)
+def test_partial_score_is_rejected(
+    home_score: int | None,
+    away_score: int | None,
+) -> None:
+    with pytest.raises(
+        ValueError,
+        match="partially populated score",
+    ):
+        derive_game_status(
+            home_score,
+            away_score,
+        )
