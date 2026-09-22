@@ -492,3 +492,142 @@ Only after this document and the implementation are frozen may the historical
 
 Observed results must be added later in a clearly separated realized-results
 section without rewriting this pre-registration.
+
+## Realized Results
+
+The first live experiment run completed successfully after the pre-registered
+implementation and temporal-validation bugfix were frozen.
+
+### Population
+
+Historical seasons:
+
+2018-2025
+
+OOF test seasons:
+
+2019-2025
+
+OOF games:
+
+1960
+
+CONTROL raw predictors:
+
+120
+
+TREATMENT raw predictors:
+
+130
+
+CONTROL transformed predictors:
+
+228
+
+TREATMENT transformed predictors:
+
+244
+
+The additional transformed columns are consistent with the ten Rest Context
+raw predictors plus missing indicators created from the six nullable
+home/away Rest fields.
+
+### Aggregate OOF
+
+CONTROL:
+
+- MAE: 11.06074135802531
+- RMSE: 14.176556215118117
+
+TREATMENT:
+
+- MAE: 11.181421910124666
+- RMSE: 14.352924458886879
+
+Improvement convention:
+
+`positive = CONTROL error - TREATMENT error`
+
+Observed improvement:
+
+- MAE: -0.1206805520993548
+- RMSE: -0.1763682437687617
+
+The Rest Context treatment therefore performed worse on both aggregate
+metrics.
+
+### Paired Bootstrap
+
+Configuration:
+
+- resamples: 20,000
+- seed: 42
+- confidence level: 95%
+- method: paired game-level percentile
+
+MAE improvement:
+
+- mean: -0.12068055209935437
+- 95% CI: [-0.19429580545135908, -0.04714417969022359]
+
+Mean squared error improvement:
+
+- mean: -5.031694402109068
+- 95% CI: [-7.583022631686294, -2.552295811979677]
+
+Both confidence intervals are fully below zero.
+
+### Season Direction
+
+Test seasons:
+
+7
+
+TREATMENT had lower MAE in:
+
+2 of 7 seasons
+
+TREATMENT had lower RMSE in:
+
+0 of 7 seasons
+
+The two positive MAE seasons were small improvements and did not correspond
+to RMSE improvements.
+
+### Promotion Gate
+
+All four pre-registered promotion conditions failed:
+
+- aggregate MAE improvement > 0: false
+- aggregate RMSE improvement > 0: false
+- paired MAE-improvement 95% CI lower bound > 0: false
+- paired MSE-improvement 95% CI lower bound > 0: false
+
+Promotion eligible:
+
+false
+
+No model is promoted.
+
+### Interpretation
+
+Under the frozen Ridge architecture, adding the five Rest Context V1
+variables per team to the original 120-predictor Game Matrix V1 did not
+provide useful incremental predictive signal and degraded aggregate OOF
+performance.
+
+This result is specific to:
+
+- Rest Context V1
+- this direct feature representation
+- this historical cohort
+- the frozen Ridge architecture
+
+It must not be interpreted as evidence that rest, fatigue, recovery, or
+schedule compression are generally unimportant.
+
+Rest Context V1 remains reusable canonical feature infrastructure.
+
+Future experiments involving rest differentials, nonlinear interactions,
+travel interactions, or alternative estimators require separate
+pre-registration.
