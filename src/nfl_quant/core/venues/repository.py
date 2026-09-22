@@ -20,12 +20,11 @@ FIND_SOURCE_SQL = text(
 )
 
 
-FIND_VENUE_ID_SQL = text(
+FIND_VENUE_ID_BY_KEY_SQL = text(
     """
     SELECT venue_id
-    FROM core.venue_external_id
-    WHERE source_id = :source_id
-      AND external_id = :external_id
+    FROM core.venue
+    WHERE venue_key = :venue_key
     """
 )
 
@@ -33,6 +32,7 @@ FIND_VENUE_ID_SQL = text(
 INSERT_VENUE_SQL = text(
     """
     INSERT INTO core.venue (
+        venue_key,
         canonical_name,
         latitude,
         longitude,
@@ -44,6 +44,7 @@ INSERT_VENUE_SQL = text(
         source_fingerprint
     )
     VALUES (
+        :venue_key,
         :canonical_name,
         :latitude,
         :longitude,
@@ -143,7 +144,9 @@ def get_source_id(
             f"Source is not registered: {source_code}"
         )
 
-    return int(source_id)
+    return int(
+        source_id
+    )
 
 
 def venue_values(
@@ -152,6 +155,7 @@ def venue_values(
     """Return canonical persistence values."""
 
     return {
+        "venue_key": venue.venue_key,
         "canonical_name": venue.canonical_name,
         "latitude": venue.latitude,
         "longitude": venue.longitude,
@@ -166,26 +170,26 @@ def venue_values(
     }
 
 
-def find_venue_id(
+def find_venue_id_by_key(
     connection: Connection,
     *,
-    source_id: int,
-    stadium_id: str,
+    venue_key: str,
 ) -> int | None:
-    """Resolve a venue through its NFLverse stadium ID."""
+    """Resolve one canonical venue by immutable venue key."""
 
     venue_id = connection.execute(
-        FIND_VENUE_ID_SQL,
+        FIND_VENUE_ID_BY_KEY_SQL,
         {
-            "source_id": source_id,
-            "external_id": stadium_id,
+            "venue_key": venue_key,
         },
     ).scalar_one_or_none()
 
     if venue_id is None:
         return None
 
-    return int(venue_id)
+    return int(
+        venue_id
+    )
 
 
 def synchronize_venues(
@@ -201,10 +205,9 @@ def synchronize_venues(
     mapping_rows_changed = 0
 
     for venue in venues:
-        venue_id = find_venue_id(
+        venue_id = find_venue_id_by_key(
             connection,
-            source_id=source_id,
-            stadium_id=venue.stadium_id,
+            venue_key=venue.venue_key,
         )
 
         values = venue_values(
@@ -222,7 +225,12 @@ def synchronize_venues(
             venue_rows_changed += 1
 
         else:
-            parameters = dict(values)
+            parameters = dict(
+                values
+            )
+
+            # venue_key is canonical identity and is deliberately
+            # not mutated by UPDATE_VENUE_SQL.
             parameters["venue_id"] = venue_id
 
             venue_rows_changed += (
@@ -246,9 +254,15 @@ def synchronize_venues(
             ).rowcount
         )
 
-        venue_ids[venue.stadium_id] = venue_id
+        venue_ids[
+            venue.stadium_id
+        ] = venue_id
 
-    if len(venue_ids) != len(venues):
+    if len(
+        venue_ids
+    ) != len(
+        venues
+    ):
         raise ValueError(
             "Duplicate stadium IDs during venue sync"
         )

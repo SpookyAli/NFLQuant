@@ -1,6 +1,8 @@
 from nfl_quant.core.venues.reference_v1 import (
     REFERENCE_VERSION,
+    VENUE_BY_KEY,
     VENUE_BY_STADIUM_ID,
+    VENUE_KEY_BY_STADIUM_ID,
     VENUES,
     validate_reference_contract,
 )
@@ -97,4 +99,46 @@ def test_german_venues_use_canonical_iana_timezone() -> None:
     assert (
         VENUE_BY_STADIUM_ID["GER00"].iana_timezone
         == "Europe/Berlin"
+    )
+
+def test_canonical_venue_keys_are_complete_and_unique() -> None:
+    assert len(
+        VENUE_KEY_BY_STADIUM_ID
+    ) == 39
+
+    assert len(
+        VENUE_BY_KEY
+    ) == 39
+
+    assert set(
+        VENUE_BY_KEY
+    ) == {
+        f"venue_{index:06d}"
+        for index in range(
+            1,
+            40,
+        )
+    }
+
+
+def test_known_canonical_venue_keys_are_stable() -> None:
+    assert (
+        VENUE_BY_STADIUM_ID[
+            "DEN00"
+        ].venue_key
+        == "venue_000010"
+    )
+
+    assert (
+        VENUE_BY_STADIUM_ID[
+            "LON02"
+        ].venue_key
+        == "venue_000023"
+    )
+
+    assert (
+        VENUE_BY_STADIUM_ID[
+            "SAO00"
+        ].venue_key
+        == "venue_000034"
     )

@@ -14,6 +14,47 @@ REFERENCE_VERSION = (
     "950a7cec2b577786189edfae9748a9bde58d7758"
 )
 
+VENUE_KEY_BY_STADIUM_ID = {
+    "ATL97": "venue_000001",
+    "BAL00": "venue_000002",
+    "BOS00": "venue_000003",
+    "BUF00": "venue_000004",
+    "CAR00": "venue_000005",
+    "CHI98": "venue_000006",
+    "CIN00": "venue_000007",
+    "CLE00": "venue_000008",
+    "DAL00": "venue_000009",
+    "DEN00": "venue_000010",
+    "DET00": "venue_000011",
+    "FRA00": "venue_000012",
+    "GER00": "venue_000013",
+    "GNB00": "venue_000014",
+    "HOU00": "venue_000015",
+    "IND00": "venue_000016",
+    "JAX00": "venue_000017",
+    "KAN00": "venue_000018",
+    "LAX01": "venue_000019",
+    "LAX97": "venue_000020",
+    "LAX99": "venue_000021",
+    "LON00": "venue_000022",
+    "LON02": "venue_000023",
+    "MEX00": "venue_000024",
+    "MIA00": "venue_000025",
+    "MIN01": "venue_000026",
+    "NAS00": "venue_000027",
+    "NOR00": "venue_000028",
+    "NYC01": "venue_000029",
+    "OAK00": "venue_000030",
+    "PHI00": "venue_000031",
+    "PHO00": "venue_000032",
+    "PIT00": "venue_000033",
+    "SAO00": "venue_000034",
+    "SEA00": "venue_000035",
+    "SFO01": "venue_000036",
+    "TAM00": "venue_000037",
+    "VEG00": "venue_000038",
+    "WAS00": "venue_000039",
+}
 
 @dataclass(frozen=True, slots=True)
 class VenueReference:
@@ -24,6 +65,20 @@ class VenueReference:
     elevation_m: float
     iana_timezone: str
     country_code: str
+
+    @property
+    def venue_key(self) -> str:
+        """Return the immutable canonical venue identity."""
+
+        try:
+            return VENUE_KEY_BY_STADIUM_ID[
+                self.stadium_id
+            ]
+        except KeyError as exc:
+            raise ValueError(
+                "Missing canonical venue_key for "
+                f"{self.stadium_id}"
+            ) from exc
 
     @property
     def source_fingerprint(self) -> str:
@@ -402,6 +457,10 @@ VENUE_BY_STADIUM_ID = {
     for venue in VENUES
 }
 
+VENUE_BY_KEY = {
+    venue.venue_key: venue
+    for venue in VENUES
+}
 
 def validate_reference_contract() -> None:
     if len(VENUES) != 39:
@@ -414,9 +473,52 @@ def validate_reference_contract() -> None:
             "Duplicate stadium_id in venue reference"
         )
 
+    if (
+        set(
+            VENUE_KEY_BY_STADIUM_ID
+        )
+        != set(
+            VENUE_BY_STADIUM_ID
+        )
+    ):
+        raise ValueError(
+            "Canonical venue-key mapping must exactly "
+            "cover the venue reference"
+        )
+
+    if len(
+        VENUE_BY_KEY
+    ) != len(
+        VENUES
+    ):
+        raise ValueError(
+            "Duplicate canonical venue_key "
+            "in venue reference"
+        )
+
     fingerprints: set[str] = set()
 
     for venue in VENUES:
+
+        venue_key = venue.venue_key
+
+        if (
+            len(
+                venue_key
+            )
+            != 12
+            or not venue_key.startswith(
+                "venue_"
+            )
+            or not venue_key[
+                6:
+            ].isdigit()
+        ):
+            raise ValueError(
+                f"{venue.stadium_id}: "
+                f"invalid venue_key {venue_key!r}"
+            )
+
         if not venue.stadium_id.strip():
             raise ValueError(
                 "Venue stadium_id must be non-empty"
