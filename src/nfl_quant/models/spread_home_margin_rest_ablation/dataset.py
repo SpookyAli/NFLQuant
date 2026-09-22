@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from math import isclose
 from numbers import Integral, Real
 from typing import Any
@@ -181,23 +181,19 @@ def _validate_rest_semantics(
 
         return
 
-    if (
-        not isinstance(previous_kickoff, datetime)
-        or previous_kickoff.utcoffset() is None
-        or previous_kickoff >= target_kickoff
-    ):
-        raise ValueError(
-            f"Game {game_id}/{side}: invalid previous kickoff"
-        )
+    if not isinstance(previous_kickoff, datetime) or previous_kickoff.utcoffset() is None:
+        raise ValueError(f"Game {game_id}/{side}: invalid previous kickoff")
+
+    target_kickoff_utc = target_kickoff.astimezone(UTC)
+    previous_kickoff_utc = previous_kickoff.astimezone(UTC)
+
+    if previous_kickoff_utc >= target_kickoff_utc:
+        raise ValueError(f"Game {game_id}/{side}: invalid previous kickoff")
 
     if not _finite_real(rest_hours) or float(rest_hours) <= 0:
-        raise ValueError(
-            f"Game {game_id}/{side}: invalid Rest hours"
-        )
+        raise ValueError(f"Game {game_id}/{side}: invalid Rest hours")
 
-    expected_hours = (
-        target_kickoff - previous_kickoff
-    ).total_seconds() / 3600.0
+    expected_hours = (target_kickoff_utc - previous_kickoff_utc).total_seconds() / 3600.0
 
     if not isclose(
         float(rest_hours),

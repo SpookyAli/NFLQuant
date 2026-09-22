@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
@@ -382,3 +383,63 @@ def test_experiment_fingerprint_changes_with_rest_value() -> None:
     assert experiment_fingerprint(
         changed
     ) != before
+
+def test_rest_hours_use_absolute_time_across_dst_transition() -> None:
+    timezone = ZoneInfo(
+        "America/Mexico_City"
+    )
+
+    target = datetime(
+        2018,
+        10,
+        28,
+        11,
+        0,
+        tzinfo=timezone,
+    )
+
+    game = matrix_row(
+        game_id=108,
+        season=2018,
+        kickoff=target,
+    )
+
+    rows = rest_pair(
+        game,
+        cold_start=False,
+    )
+
+    previous = datetime(
+        2018,
+        10,
+        21,
+        12,
+        0,
+        tzinfo=timezone,
+    )
+
+    for row in rows:
+        row["previous_kickoff_at"] = previous
+        row["rest_hours_since_previous_kickoff"] = 168.0
+        row["short_rest_flag"] = False
+        row["extended_rest_flag"] = False
+
+    joined, _ = prepare_cohort(
+        [game],
+        rows,
+        PRIMARY_COHORT,
+    )
+
+    assert len(joined) == 1
+    assert (
+        joined[0][
+            "home_rest_hours_since_previous_kickoff"
+        ]
+        == 168.0
+    )
+    assert (
+        joined[0][
+            "away_rest_hours_since_previous_kickoff"
+        ]
+        == 168.0
+    )
