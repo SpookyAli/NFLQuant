@@ -16,7 +16,9 @@ from nfl_quant.models.spread_home_margin_qb_ablation.dataset import paired_array
 
 def script(name):
     root = Path(__file__).resolve().parents[3]
-    spec = importlib.util.spec_from_file_location(name, root / "scripts" / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(
+        name, root / "scripts" / "modeling" / f"{name}.py"
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

@@ -89,7 +89,12 @@ def test_failure_rolls_back_season_and_closes_stream(monkeypatch, event_factory)
 
 
 def test_cli_defaults_and_output(monkeypatch, capsys):
-    path = Path(__file__).resolve().parents[3] / "scripts" / "publish_team_game_pbp_features.py"
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "scripts"
+        / "features"
+        / "publish_team_game_pbp_features.py"
+    )
     spec = importlib.util.spec_from_file_location("team_pbp_cli", path)
     cli = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)

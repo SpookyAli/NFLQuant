@@ -107,6 +107,7 @@ def test_pregame_cli(monkeypatch, capsys):
     path = (
         Path(__file__).resolve().parents[3]
         / "scripts"
+        / "features"
         / "publish_team_game_pregame_pbp_features.py"
     )
     spec = importlib.util.spec_from_file_location("pregame_cli", path)

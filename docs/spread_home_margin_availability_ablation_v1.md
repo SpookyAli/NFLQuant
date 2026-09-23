@@ -215,19 +215,19 @@ Run from the repository root with its Python 3.14 environment.
 PRIMARY:
 
 ```powershell
-.venv\Scripts\python.exe scripts/run_spread_home_margin_availability_ablation.py --cohort primary
+.venv\Scripts\python.exe scripts/modeling/run_spread_home_margin_availability_ablation.py --cohort primary
 ```
 
 Separate sensitivity:
 
 ```powershell
-.venv\Scripts\python.exe scripts/run_spread_home_margin_availability_ablation.py --cohort sensitivity
+.venv\Scripts\python.exe scripts/modeling/run_spread_home_margin_availability_ablation.py --cohort sensitivity
 ```
 
 Both from one snapshot, with an explicit output directory:
 
 ```powershell
-.venv\Scripts\python.exe scripts/run_spread_home_margin_availability_ablation.py --cohort all --output-dir outputs/experiments/spread_home_margin_availability_ablation_v1
+.venv\Scripts\python.exe scripts/modeling/run_spread_home_margin_availability_ablation.py --cohort all --output-dir outputs/experiments/spread_home_margin_availability_ablation_v1
 ```
 
 The default cohort is `all`. These commands write local experiment reports only.

@@ -171,7 +171,7 @@ def test_readonly_snapshot_closes_before_training(monkeypatch, matchup_rows):
 def test_cli_defaults_summary_and_no_alpha(monkeypatch, capsys, synthetic_run):
     root = Path(__file__).resolve().parents[3]
     spec = importlib.util.spec_from_file_location(
-        "v2_cli", root / "scripts/run_spread_home_margin_v2.py"
+        "v2_cli", root / "scripts/modeling/run_spread_home_margin_v2.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
