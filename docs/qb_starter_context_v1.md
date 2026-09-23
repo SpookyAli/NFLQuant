@@ -273,20 +273,20 @@ python -m alembic current
 python -m alembic upgrade b8d2e4f690a1
 
 # 3–4. Ingestion includes canonical player resolution in the same season transaction.
-python scripts/ingest_nflverse_depth_charts.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 2026
+python scripts/ingestion/ingest_nflverse_depth_charts.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 2026
 
 # 5. Publish.
-python scripts/publish_team_game_qb_context.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 2026
+python scripts/features/publish_team_game_qb_context.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 2026
 
 # 6. Independent read-only validation and before-rerun snapshot.
-python scripts/validate_team_game_qb_context.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 2026 --write-baseline outputs/qb_starter_context_v1/before.json
+python scripts/features/validate_team_game_qb_context.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 2026 --write-baseline outputs/qb_starter_context_v1/before.json
 
 # 7. Repeat exactly. Identical upstream data should insert/change zero rows.
-python scripts/ingest_nflverse_depth_charts.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 2026
-python scripts/publish_team_game_qb_context.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 2026
+python scripts/ingestion/ingest_nflverse_depth_charts.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 2026
+python scripts/features/publish_team_game_qb_context.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 2026
 
 # 8. Validate invariants and no-op values/timestamps again.
-python scripts/validate_team_game_qb_context.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 2026 --baseline outputs/qb_starter_context_v1/before.json
+python scripts/features/validate_team_game_qb_context.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 2026 --baseline outputs/qb_starter_context_v1/before.json
 ```
 
 If the live provider genuinely changes between downloads, a baseline difference is
@@ -295,7 +295,7 @@ failed validator exits nonzero and does not overwrite the baseline. Console
 output summarizes ingestion counts, changed feature rows, coverage, violations,
 and maximum update timestamp. Inspect those plus migration SQL and `before.json`.
 
-Run `scripts/validate_team_game_qb_context.sql` in a connected SQL client before
+Run `scripts/features/validate_team_game_qb_context.sql` in a connected SQL client before
 and after the rerun for raw partition counts, canonical player/namespace counts,
 feature rows/status/era by season, snapshot chronology violations, duplicates,
 ingestion-run diagnostics, and `MAX(updated_at)`. It is read-only. No real

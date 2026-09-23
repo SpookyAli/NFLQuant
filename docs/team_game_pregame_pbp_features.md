@@ -126,8 +126,8 @@ After review and confirmation that the database is at 68f7f5074e64:
 ```powershell
 python -m alembic upgrade 7fb07a7b6017
 python -m alembic current
-python scripts/publish_team_game_pregame_pbp_features.py --seasons 2018 --batch-size 500
-python scripts/validate_team_game_pregame_pbp_features.py --seasons 2018
+python scripts/features/publish_team_game_pregame_pbp_features.py --seasons 2018 --batch-size 500
+python scripts/features/validate_team_game_pregame_pbp_features.py --seasons 2018
 ```
 
 The validator executes a read-only transaction. Independent SQL reconstructs
@@ -141,8 +141,8 @@ all 54 numeric values; formula correctness is covered by unit tests.
 Record its counts/timestamps, then repeat:
 
 ```powershell
-python scripts/publish_team_game_pregame_pbp_features.py --seasons 2018 --batch-size 500
-python scripts/validate_team_game_pregame_pbp_features.py --seasons 2018
+python scripts/features/publish_team_game_pregame_pbp_features.py --seasons 2018 --batch-size 500
+python scripts/features/validate_team_game_pregame_pbp_features.py --seasons 2018
 ```
 
 Expect `Rows changed: 0`, identical target/feature counts, unchanged physical

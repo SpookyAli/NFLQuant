@@ -88,7 +88,7 @@ With the intended database configured and its revision confirmed at d50f1203018f
 ```powershell
 python -m alembic upgrade 68f7f5074e64
 python -m alembic current
-python scripts/publish_team_game_pbp_features.py --seasons 2018 --batch-size 500
+python scripts/features/publish_team_game_pbp_features.py --seasons 2018 --batch-size 500
 ```
 
 Record these values in your SQL client after the first publication:
@@ -103,7 +103,7 @@ WHERE g.season = 2018 AND f.feature_version = 'pbp_v1';
 Then run the identical publication again:
 
 ```powershell
-python scripts/publish_team_game_pbp_features.py --seasons 2018 --batch-size 500
+python scripts/features/publish_team_game_pbp_features.py --seasons 2018 --batch-size 500
 ```
 
 Expect identical games/feature-row counts and `Rows changed: 0`. Repeat the SQL

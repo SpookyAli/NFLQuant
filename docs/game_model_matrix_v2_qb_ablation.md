@@ -247,15 +247,15 @@ Get-Content outputs/experiments/spread_home_margin_qb_context_ablation_v1/migrat
 python -m alembic current
 python -m alembic upgrade c9e3f5a701b2
 
-python scripts/publish_game_model_matrix_v2.py --seasons $matrixSeasons --batch-size 500
-python scripts/validate_game_model_matrix_v2.py --seasons $matrixSeasons --write-baseline outputs/experiments/spread_home_margin_qb_context_ablation_v1/matrix-before.json
+python scripts/modeling/publish_game_model_matrix_v2.py --seasons $matrixSeasons --batch-size 500
+python scripts/modeling/validate_game_model_matrix_v2.py --seasons $matrixSeasons --write-baseline outputs/experiments/spread_home_margin_qb_context_ablation_v1/matrix-before.json
 
 # No-op verification with unchanged upstream sources.
-python scripts/publish_game_model_matrix_v2.py --seasons $matrixSeasons --batch-size 500
-python scripts/validate_game_model_matrix_v2.py --seasons $matrixSeasons --baseline outputs/experiments/spread_home_margin_qb_context_ablation_v1/matrix-before.json
+python scripts/modeling/publish_game_model_matrix_v2.py --seasons $matrixSeasons --batch-size 500
+python scripts/modeling/validate_game_model_matrix_v2.py --seasons $matrixSeasons --baseline outputs/experiments/spread_home_margin_qb_context_ablation_v1/matrix-before.json
 
 # Historical experiment, run only after matrix validation succeeds.
-python scripts/run_spread_home_margin_qb_ablation.py --seasons $matrixSeasons
+python scripts/modeling/run_spread_home_margin_qb_ablation.py --seasons $matrixSeasons
 ```
 
 The experiment defaults to 2018–2025. Only `--seasons` and `--output-dir` are exposed;

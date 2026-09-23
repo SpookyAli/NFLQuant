@@ -11,7 +11,7 @@ from nfl_quant.models.game_feature_matrix.publisher import GameModelMatrixPublic
 
 
 def load_script(name):
-    path = Path(__file__).resolve().parents[3] / "scripts" / f"{name}.py"
+    path = Path(__file__).resolve().parents[3] / "scripts" / "modeling" / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

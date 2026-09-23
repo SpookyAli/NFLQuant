@@ -189,13 +189,13 @@ python -m pip install -e ".[dev]"
 When explicitly ready to read the real historical matrix, run:
 
 ```powershell
-python scripts/run_spread_home_margin_baseline_v1.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025
+python scripts/modeling/run_spread_home_margin_baseline_v1.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025
 ```
 
 Optional output overrides:
 
 ```powershell
-python scripts/run_spread_home_margin_baseline_v1.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 --output-dir outputs/models/spread_home_margin_baseline_v1 --artifact-dir artifacts/spread_home_margin_baseline_v1
+python scripts/modeling/run_spread_home_margin_baseline_v1.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 --output-dir outputs/models/spread_home_margin_baseline_v1 --artifact-dir artifacts/spread_home_margin_baseline_v1
 ```
 
 The runner reads in a repeatable-read, read-only transaction, closes the connection,

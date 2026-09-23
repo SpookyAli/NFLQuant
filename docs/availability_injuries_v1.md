@@ -222,30 +222,30 @@ Real migration upgrade, only when separately authorized:
 Historical ingestion:
 
 ```powershell
-.venv\Scripts\python.exe scripts/ingest_nflverse_injuries.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 --batch-size 1000
+.venv\Scripts\python.exe scripts/ingestion/ingest_nflverse_injuries.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 --batch-size 1000
 ```
 
 Strict source-clock cohort through 2024:
 
 ```powershell
-.venv\Scripts\python.exe scripts/publish_team_game_availability.py --seasons 2018 2019 2020 2021 2022 2023 2024 --batch-size 1000
-.venv\Scripts\python.exe scripts/validate_team_game_availability.py --seasons 2018 2019 2020 2021 2022 2023 2024
+.venv\Scripts\python.exe scripts/features/publish_team_game_availability.py --seasons 2018 2019 2020 2021 2022 2023 2024 --batch-size 1000
+.venv\Scripts\python.exe scripts/features/validate_team_game_availability.py --seasons 2018 2019 2020 2021 2022 2023 2024
 ```
 
 Explicit non-strict 2025 backfill:
 
 ```powershell
-.venv\Scripts\python.exe scripts/publish_team_game_availability.py --seasons 2025 --batch-size 1000 --modern-backfill-policy week-aligned
-.venv\Scripts\python.exe scripts/validate_team_game_availability.py --seasons 2025 --modern-backfill-policy week-aligned
+.venv\Scripts\python.exe scripts/features/publish_team_game_availability.py --seasons 2025 --batch-size 1000 --modern-backfill-policy week-aligned
+.venv\Scripts\python.exe scripts/features/validate_team_game_availability.py --seasons 2025 --modern-backfill-policy week-aligned
 ```
 
 Later no-op verification example (keep the same source and policy):
 
 ```powershell
-.venv\Scripts\python.exe scripts/validate_team_game_availability.py --seasons 2024 | Out-File availability-before.json -Encoding utf8
-.venv\Scripts\python.exe scripts/ingest_nflverse_injuries.py --seasons 2024 --batch-size 1000
-.venv\Scripts\python.exe scripts/publish_team_game_availability.py --seasons 2024 --batch-size 1000
-.venv\Scripts\python.exe scripts/validate_team_game_availability.py --seasons 2024 --baseline availability-before.json
+.venv\Scripts\python.exe scripts/features/validate_team_game_availability.py --seasons 2024 | Out-File availability-before.json -Encoding utf8
+.venv\Scripts\python.exe scripts/ingestion/ingest_nflverse_injuries.py --seasons 2024 --batch-size 1000
+.venv\Scripts\python.exe scripts/features/publish_team_game_availability.py --seasons 2024 --batch-size 1000
+.venv\Scripts\python.exe scripts/features/validate_team_game_availability.py --seasons 2024 --baseline availability-before.json
 ```
 
 With unchanged upstream data, ingestion should insert zero and publication should

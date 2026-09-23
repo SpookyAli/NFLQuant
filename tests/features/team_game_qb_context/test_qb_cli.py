@@ -14,7 +14,10 @@ from nfl_quant.ingestion.nflverse.depth_charts import DepthChartIngestionResult
 
 def load_script(name):
     root = Path(__file__).resolve().parents[3]
-    spec = importlib.util.spec_from_file_location(name, root / "scripts" / f"{name}.py")
+    category = "ingestion" if name == "ingest_nflverse_depth_charts" else "features"
+    spec = importlib.util.spec_from_file_location(
+        name, root / "scripts" / category / f"{name}.py"
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

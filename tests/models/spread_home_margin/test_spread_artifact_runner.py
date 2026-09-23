@@ -162,7 +162,12 @@ def test_database_wrapper_is_readonly_and_closes_before_training(monkeypatch, sp
 
 
 def test_cli_defaults_and_summary(monkeypatch, capsys, synthetic_run):
-    path = Path(__file__).resolve().parents[3] / "scripts" / "run_spread_home_margin_baseline_v1.py"
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "scripts"
+        / "modeling"
+        / "run_spread_home_margin_baseline_v1.py"
+    )
     spec = importlib.util.spec_from_file_location("spread_cli", path)
     cli = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)
