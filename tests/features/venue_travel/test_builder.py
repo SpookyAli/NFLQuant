@@ -50,6 +50,16 @@ LONDON = {
     "source_fingerprint": "c" * 64,
 }
 
+CROKE_PARK = {
+    "venue_id": 40,
+    "stadium_id": None,
+    "latitude": 53.36072,
+    "longitude": -6.25172,
+    "elevation_m": 8.0,
+    "iana_timezone": "Europe/Dublin",
+    "country_code": "IE",
+    "source_fingerprint": "f" * 64,
+}
 
 def game(
     *,
@@ -273,4 +283,131 @@ def test_builder_fingerprints_are_deterministic() -> None:
     ] == [
         row["source_fingerprint"]
         for row in second_travel
+    ]
+
+
+def test_override_wins_over_raw_stadium_mapping() -> None:
+    target_game = game(
+        stadium_id="DEN00"
+    )
+
+    target_game[
+        "override_venue_id"
+    ] = 40
+
+    target_game[
+        "override_source_fingerprint"
+    ] = "9" * 64
+
+    game_rows, travel_rows = build_rows(
+        [
+            target_game
+        ],
+        venues_by_stadium_id={
+            "DEN00": DENVER,
+            "KAN00": KANSAS_CITY,
+        },
+        venues_by_id={
+            10: DENVER,
+            20: KANSAS_CITY,
+            40: CROKE_PARK,
+        },
+        anchors=anchors(),
+    )
+
+    assert len(
+        game_rows
+    ) == 1
+
+    assert len(
+        travel_rows
+    ) == 2
+
+    assert (
+        game_rows[0]["venue_id"]
+        == 40
+    )
+
+    assert (
+        game_rows[0][
+            "international_venue_flag"
+        ]
+        is True
+    )
+
+    assert all(
+        row[
+            "target_venue_id"
+        ]
+        == 40
+        for row in travel_rows
+    )
+
+    home = next(
+        row
+        for row in travel_rows
+        if row["is_home"] is True
+    )
+
+    assert (
+        home[
+            "distance_from_home_anchor_km"
+        ]
+        > 0.0
+    )
+
+
+def test_raw_fallback_fingerprint_is_unchanged_by_null_override_fields() -> None:
+    original_game = game()
+
+    projected_game = {
+        **original_game,
+        "override_venue_id": None,
+        "override_source_fingerprint": None,
+    }
+
+    kwargs = {
+        "venues_by_stadium_id": {
+            "DEN00": DENVER,
+        },
+        "venues_by_id": {
+            10: DENVER,
+            20: KANSAS_CITY,
+        },
+        "anchors": anchors(),
+    }
+
+    original_rows, original_travel = (
+        build_rows(
+            [
+                original_game
+            ],
+            **kwargs,
+        )
+    )
+
+    projected_rows, projected_travel = (
+        build_rows(
+            [
+                projected_game
+            ],
+            **kwargs,
+        )
+    )
+
+    assert (
+        original_rows[0][
+            "source_fingerprint"
+        ]
+        == projected_rows[0][
+            "source_fingerprint"
+        ]
+    )
+
+    assert [
+        row["source_fingerprint"]
+        for row in original_travel
+    ] == [
+        row["source_fingerprint"]
+        for row in projected_travel
     ]

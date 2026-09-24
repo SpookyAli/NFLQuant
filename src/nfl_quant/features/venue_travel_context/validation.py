@@ -24,6 +24,16 @@ from nfl_quant.ingestion.hashing import (
     build_source_record_hash,
 )
 
+EXPECTED_2025_OVERRIDE_VENUE_KEYS = {
+    "2025_01_KC_LAC": "venue_000034",
+    "2025_04_MIN_PIT": "venue_000040",
+    "2025_05_MIN_CLE": "venue_000023",
+    "2025_06_DEN_NYJ": "venue_000023",
+    "2025_07_LA_JAX": "venue_000022",
+    "2025_10_ATL_IND": "venue_000041",
+    "2025_11_WAS_MIA": "venue_000042",
+}
+
 FIND_SOURCE_SQL = text(
     """
     SELECT source_id
@@ -58,13 +68,23 @@ LOAD_VALIDATION_GAMES_SQL = text(
         g.home_team_id,
         g.away_team_id,
         g.neutral_site,
-        r.stadium_id
+        r.source_game_id,
+        r.stadium_id,
+        o.venue_id AS override_venue_id,
+        o.source_fingerprint
+            AS override_source_fingerprint,
+        ov.venue_key AS override_venue_key
     FROM ranked_raw AS r
     JOIN core.game_external_id AS e
       ON e.source_id = r.source_id
      AND e.external_id = r.source_game_id
     JOIN core.game AS g
       ON g.game_id = e.game_id
+    LEFT JOIN core.game_venue_override AS o
+      ON o.source_id = r.source_id
+     AND o.source_game_id = r.source_game_id
+    LEFT JOIN core.venue AS ov
+      ON ov.venue_id = o.venue_id
     WHERE r.row_number = 1
       AND g.season = :season
       AND g.season_phase IN (
@@ -87,17 +107,20 @@ LOAD_VALIDATION_VENUES_SQL = text(
     SELECT
         e.external_id AS stadium_id,
         v.venue_id,
+        v.venue_key,
         v.latitude,
         v.longitude,
         v.elevation_m,
         v.iana_timezone,
         v.country_code,
         v.source_fingerprint
-    FROM core.venue_external_id AS e
-    JOIN core.venue AS v
-      ON v.venue_id = e.venue_id
-    WHERE e.source_id = :source_id
-    ORDER BY e.external_id
+    FROM core.venue AS v
+    LEFT JOIN core.venue_external_id AS e
+      ON e.venue_id = v.venue_id
+     AND e.source_id = :source_id
+    ORDER BY
+        v.venue_id,
+        e.external_id
     """
 )
 
@@ -389,6 +412,7 @@ def validate_rows(
     travel_rows,
     *,
     baseline=None,
+    expected_override_map=None,
 ) -> dict:
     """Validate one complete season without calling production builders."""
 
@@ -407,39 +431,43 @@ def validate_rows(
     venues_by_id = {}
 
     for venue in venues:
-        stadium_id = str(
-            venue["stadium_id"]
-        )
-        venue_id = int(
-            venue["venue_id"]
-        )
+        venue_id = int(venue["venue_id"])
 
-        check(
-            stadium_id
-            not in venues_by_stadium_id,
-            "population: duplicate stadium mapping "
-            f"{stadium_id}",
-        )
-
-        venues_by_stadium_id[
-            stadium_id
-        ] = venue
-
-        existing = venues_by_id.get(
-            venue_id
-        )
+        existing = venues_by_id.get(venue_id)
 
         if existing is not None:
-            check(
-                existing["source_fingerprint"]
-                == venue["source_fingerprint"],
-                "population: inconsistent canonical venue "
-                f"{venue_id}",
+            comparable_fields = (
+                "latitude",
+                "longitude",
+                "elevation_m",
+                "iana_timezone",
+                "country_code",
+                "source_fingerprint",
             )
 
-        venues_by_id[
-            venue_id
-        ] = venue
+            check(
+                all(existing[field] == venue[field] for field in comparable_fields),
+                f"population: inconsistent canonical venue {venue_id}",
+            )
+
+        venues_by_id[venue_id] = venue
+
+        stadium_value = venue.get("stadium_id")
+
+        if stadium_value is None:
+            continue
+
+        stadium_id = str(stadium_value).strip()
+
+        if not stadium_id:
+            continue
+
+        check(
+            stadium_id not in venues_by_stadium_id,
+            f"population: duplicate stadium mapping {stadium_id}",
+        )
+
+        venues_by_stadium_id[stadium_id] = venue
 
     anchors_by_team = {}
 
@@ -467,6 +495,48 @@ def validate_rows(
     expected_travel = {}
     neutral_by_game = {}
 
+    observed_override_map = {}
+
+    for game in games:
+        override_venue_value = game.get(
+            "override_venue_id"
+        )
+
+        if override_venue_value is None:
+            continue
+
+        source_game_id = str(
+            game[
+                "source_game_id"
+            ]
+        )
+
+        override_venue_key = game.get(
+            "override_venue_key"
+        )
+
+        check(
+            override_venue_key is not None,
+            "override: game "
+            f"{source_game_id}: "
+            "missing canonical venue key",
+        )
+
+        if override_venue_key is not None:
+            observed_override_map[
+                source_game_id
+            ] = str(
+                override_venue_key
+            )
+
+    if expected_override_map is not None:
+        check(
+            observed_override_map
+            == expected_override_map,
+            "override: frozen source-game venue "
+            "mapping mismatch",
+        )
+
     for game in games:
         game_id = int(
             game["game_id"]
@@ -484,35 +554,49 @@ def validate_rows(
             game["neutral_site"]
         )
 
-        stadium_value = game.get(
-            "stadium_id"
-        )
+        stadium_value = game.get("stadium_id")
 
-        if stadium_value is None:
-            violations.append(
-                f"population: game {game_id}: "
-                "missing stadium_id"
-            )
-            continue
+        stadium_id = None if stadium_value is None else str(stadium_value).strip() or None
 
-        stadium_id = str(
-            stadium_value
-        ).strip()
+        override_venue_value = game.get("override_venue_id")
 
-        venue = venues_by_stadium_id.get(
-            stadium_id
-        )
+        override_source_fingerprint = None
 
-        if venue is None:
-            violations.append(
-                f"population: game {game_id}: "
-                f"unmapped stadium_id {stadium_id}"
-            )
-            continue
+        if override_venue_value is not None:
+            override_venue_id = int(override_venue_value)
 
-        venue_id = int(
-            venue["venue_id"]
-        )
+            venue = venues_by_id.get(override_venue_id)
+
+            if venue is None:
+                violations.append(
+                    f"population: game {game_id}: override venue {override_venue_id} not loaded"
+                )
+                continue
+
+            fingerprint_value = game.get("override_source_fingerprint")
+
+            if fingerprint_value is None:
+                violations.append(f"override: game {game_id}: missing override fingerprint")
+                continue
+
+            override_source_fingerprint = str(fingerprint_value).strip()
+
+            if not override_source_fingerprint:
+                violations.append(f"override: game {game_id}: empty override fingerprint")
+                continue
+
+        else:
+            if stadium_id is None:
+                violations.append(f"population: game {game_id}: missing stadium_id")
+                continue
+
+            venue = venues_by_stadium_id.get(stadium_id)
+
+            if venue is None:
+                violations.append(f"population: game {game_id}: unmapped stadium_id {stadium_id}")
+                continue
+
+        venue_id = int(venue["venue_id"])
 
         game_row = {
             "game_id": game_id,
@@ -542,14 +626,15 @@ def validate_rows(
             ),
         }
 
-        game_row[
-            "source_fingerprint"
-        ] = build_source_record_hash(
-            {
-                **game_row,
-                "stadium_id": stadium_id,
-            }
-        )
+        fingerprint_evidence = {
+            **game_row,
+            "stadium_id": stadium_id,
+        }
+
+        if override_source_fingerprint is not None:
+            fingerprint_evidence["override_source_fingerprint"] = override_source_fingerprint
+
+        game_row["source_fingerprint"] = build_source_record_hash(fingerprint_evidence)
 
         game_key = tuple(
             game_row[field]
@@ -988,110 +1073,40 @@ def validate_rows(
     )
 
     return {
-        "game_venue_version": (
-            GAME_VENUE_VERSION
-        ),
-        "team_travel_version": (
-            TEAM_TRAVEL_VERSION
-        ),
-        "target_games": len(
-            games
-        ),
-        "expected_game_venue_rows": len(
-            expected_game
-        ),
-        "game_venue_rows": len(
-            game_rows
-        ),
-        "expected_team_travel_rows": len(
-            expected_travel
-        ),
-        "team_travel_rows": len(
-            travel_rows
-        ),
-        "neutral_site_games": sum(
-            bool(
-                game[
-                    "neutral_site"
-                ]
-            )
-            for game in games
-        ),
+        "game_venue_version": (GAME_VENUE_VERSION),
+        "team_travel_version": (TEAM_TRAVEL_VERSION),
+        "target_games": len(games),
+        "expected_game_venue_rows": len(expected_game),
+        "game_venue_rows": len(game_rows),
+        "expected_team_travel_rows": len(expected_travel),
+        "team_travel_rows": len(travel_rows),
+        "neutral_site_games": sum(bool(game["neutral_site"]) for game in games),
         "international_games": sum(
-            row.get(
-                "international_venue_flag"
-            )
-            is True
-            for row in game_rows
+            row.get("international_venue_flag") is True for row in game_rows
         ),
         "nonzero_home_travel_rows": sum(
-            row.get(
-                "is_home"
-            )
-            is True
-            and float(
-                row[
-                    "distance_from_home_anchor_km"
-                ]
-            )
-            > 1e-9
+            row.get("is_home") is True and float(row["distance_from_home_anchor_km"]) > 1e-9
             for row in travel_rows
         ),
         "distance_km": {
-            "min": (
-                min(
-                    distances
-                )
-                if distances
-                else None
-            ),
-            "median": (
-                median(
-                    distances
-                )
-                if distances
-                else None
-            ),
-            "max": (
-                max(
-                    distances
-                )
-                if distances
-                else None
-            ),
+            "min": (min(distances) if distances else None),
+            "median": (median(distances) if distances else None),
+            "max": (max(distances) if distances else None),
         },
-        "timezone_shift_distribution": dict(
-            sorted(
-                timezone_distribution.items()
-            )
-        ),
+        "timezone_shift_distribution": dict(sorted(timezone_distribution.items())),
         "population_violations": sum(
-            violation.startswith(
-                "population:"
-            )
-            for violation in violations
+            violation.startswith("population:") for violation in violations
         ),
-        "geometry_violations": sum(
-            violation.startswith(
-                "geometry:"
-            )
-            for violation in violations
-        ),
+        "geometry_violations": sum(violation.startswith("geometry:") for violation in violations),
         "fingerprint_violations": sum(
-            violation.startswith(
-                "fingerprint:"
-            )
-            for violation in violations
+            violation.startswith("fingerprint:") for violation in violations
         ),
+        "override_games": len(observed_override_map),
+        "override_violations": sum(violation.startswith("override:") for violation in violations),
         "idempotence_violations": sum(
-            violation.startswith(
-                "idempotence:"
-            )
-            for violation in violations
+            violation.startswith("idempotence:") for violation in violations
         ),
-        "idempotence_baseline_checked": (
-            baseline is not None
-        ),
+        "idempotence_baseline_checked": (baseline is not None),
         "violations": violations,
         "snapshot": current,
     }
@@ -1194,6 +1209,12 @@ def validate_venue_travel_context(
                     else None
                 )
 
+                expected_override_map = (
+                    EXPECTED_2025_OVERRIDE_VENUE_KEYS
+                    if season == 2025
+                    else {}
+                )
+
                 reports[
                     str(
                         season
@@ -1205,6 +1226,9 @@ def validate_venue_travel_context(
                     game_rows,
                     travel_rows,
                     baseline=season_baseline,
+                    expected_override_map=(
+                        expected_override_map
+                    ),
                 )
 
     return reports

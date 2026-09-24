@@ -42,13 +42,20 @@ LOAD_TARGET_GAMES_SQL = text(
         g.kickoff_at,
         g.home_team_id,
         g.away_team_id,
-        r.stadium_id
+        r.source_game_id,
+        r.stadium_id,
+        o.venue_id AS override_venue_id,
+        o.source_fingerprint
+            AS override_source_fingerprint
     FROM ranked_raw AS r
     JOIN core.game_external_id AS e
       ON e.source_id = r.source_id
      AND e.external_id = r.source_game_id
     JOIN core.game AS g
       ON g.game_id = e.game_id
+    LEFT JOIN core.game_venue_override AS o
+      ON o.source_id = r.source_id
+     AND o.source_game_id = r.source_game_id
     WHERE r.row_number = 1
       AND g.season = :season
       AND g.season_phase IN (
@@ -71,6 +78,7 @@ LOAD_VENUES_SQL = text(
     SELECT
         e.external_id AS stadium_id,
         v.venue_id,
+        v.venue_key,
         v.canonical_name,
         v.latitude,
         v.longitude,
@@ -78,11 +86,12 @@ LOAD_VENUES_SQL = text(
         v.iana_timezone,
         v.country_code,
         v.source_fingerprint
-    FROM core.venue_external_id AS e
-    JOIN core.venue AS v
-      ON v.venue_id = e.venue_id
-    WHERE e.source_id = :source_id
+    FROM core.venue AS v
+    LEFT JOIN core.venue_external_id AS e
+      ON e.venue_id = v.venue_id
+     AND e.source_id = :source_id
     ORDER BY
+        v.venue_id,
         e.external_id
     """
 )
@@ -352,23 +361,9 @@ def build_venue_maps(
     ] = {}
 
     for venue in venues:
-        stadium_id = str(
-            venue["stadium_id"]
-        ).strip()
-
         venue_id = int(
             venue["venue_id"]
         )
-
-        if not stadium_id:
-            raise ValueError(
-                "Empty stadium_id in canonical venue mapping"
-            )
-
-        if stadium_id in by_stadium_id:
-            raise ValueError(
-                f"Duplicate stadium_id mapping: {stadium_id}"
-            )
 
         existing = by_venue_id.get(
             venue_id
@@ -392,12 +387,31 @@ def build_venue_maps(
                     f"Inconsistent canonical venue_id: {venue_id}"
                 )
 
-        by_stadium_id[
-            stadium_id
-        ] = venue
-
         by_venue_id[
             venue_id
+        ] = venue
+
+        stadium_value = venue.get(
+            "stadium_id"
+        )
+
+        if stadium_value is None:
+            continue
+
+        stadium_id = str(
+            stadium_value
+        ).strip()
+
+        if not stadium_id:
+            continue
+
+        if stadium_id in by_stadium_id:
+            raise ValueError(
+                f"Duplicate stadium_id mapping: {stadium_id}"
+            )
+
+        by_stadium_id[
+            stadium_id
         ] = venue
 
     return (

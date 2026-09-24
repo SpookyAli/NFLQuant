@@ -27,6 +27,23 @@ def test_target_query_has_frozen_population_contract() -> None:
     assert "home_score" not in sql
     assert "away_score" not in sql
 
+    assert "r.source_game_id" in sql
+
+    assert (
+        "LEFT JOIN core.game_venue_override AS o"
+        in sql
+    )
+
+    assert (
+        "o.venue_id AS override_venue_id"
+        in sql
+    )
+
+    assert (
+        "o.source_fingerprint AS override_source_fingerprint"
+        in sql
+    )
+
 
 def test_game_venue_upsert_is_null_safe() -> None:
     sql = " ".join(
@@ -118,3 +135,55 @@ def test_anchor_map_rejects_duplicate_team_season() -> None:
         raise AssertionError(
             "Duplicate team-season anchor should fail"
         )
+
+
+def test_venue_maps_include_unmapped_canonical_venue_by_id() -> None:
+    source_mapped = {
+        "stadium_id": "DEN00",
+        "venue_id": 10,
+        "latitude": 39.7439402,
+        "longitude": -105.0201065,
+        "elevation_m": 1583.586238,
+        "iana_timezone": "America/Denver",
+        "country_code": "US",
+        "source_fingerprint": "a" * 64,
+    }
+
+    supplemental = {
+        "stadium_id": None,
+        "venue_id": 40,
+        "latitude": 53.36072,
+        "longitude": -6.25172,
+        "elevation_m": 8.0,
+        "iana_timezone": "Europe/Dublin",
+        "country_code": "IE",
+        "source_fingerprint": "b" * 64,
+    }
+
+    (
+        by_stadium_id,
+        by_venue_id,
+    ) = build_venue_maps(
+        [
+            source_mapped,
+            supplemental,
+        ]
+    )
+
+    assert set(
+        by_stadium_id
+    ) == {
+        "DEN00",
+    }
+
+    assert set(
+        by_venue_id
+    ) == {
+        10,
+        40,
+    }
+
+    assert (
+        by_venue_id[40]["stadium_id"]
+        is None
+    )

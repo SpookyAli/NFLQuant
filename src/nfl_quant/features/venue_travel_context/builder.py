@@ -18,6 +18,8 @@ from nfl_quant.features.venue_travel_context.definitions import (
 def build_game_venue_row(
     game: Mapping[str, Any],
     venue: Mapping[str, Any],
+    *,
+    override_source_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     """Build one canonical game-level Venue Context row."""
 
@@ -31,31 +33,82 @@ def build_game_venue_row(
         game["kickoff_at"]
     )
 
-    stadium_value = game.get("stadium_id")
+    stadium_value = game.get(
+        "stadium_id"
+    )
 
-    if stadium_value is None:
-        raise ValueError(f"Game {game_id}: missing stadium_id")
-
-    stadium_id = str(stadium_value).strip()
-
-    if not stadium_id:
-        raise ValueError(
-            f"Game {game_id}: empty stadium_id"
-        )
-
-    venue_stadium_id = str(
-        venue["stadium_id"]
-    ).strip()
-
-    if venue_stadium_id != stadium_id:
-        raise ValueError(
-            f"Game {game_id}: venue mapping mismatch "
-            f"{stadium_id} != {venue_stadium_id}"
-        )
+    stadium_id = (
+        None
+        if stadium_value is None
+        else str(
+            stadium_value
+        ).strip()
+        or None
+    )
 
     venue_id = int(
         venue["venue_id"]
     )
+
+    if override_source_fingerprint is None:
+        if stadium_id is None:
+            raise ValueError(
+                f"Game {game_id}: missing stadium_id"
+            )
+
+        venue_stadium_value = venue.get(
+            "stadium_id"
+        )
+
+        if venue_stadium_value is None:
+            raise ValueError(
+                f"Game {game_id}: venue has no "
+                "source stadium mapping"
+            )
+
+        venue_stadium_id = str(
+            venue_stadium_value
+        ).strip()
+
+        if not venue_stadium_id:
+            raise ValueError(
+                f"Game {game_id}: venue has empty "
+                "source stadium mapping"
+            )
+
+        if venue_stadium_id != stadium_id:
+            raise ValueError(
+                f"Game {game_id}: venue mapping mismatch "
+                f"{stadium_id} != {venue_stadium_id}"
+            )
+
+    else:
+        override_source_fingerprint = str(
+            override_source_fingerprint
+        ).strip()
+
+        if not override_source_fingerprint:
+            raise ValueError(
+                f"Game {game_id}: empty override "
+                "source fingerprint"
+            )
+
+        override_venue_value = game.get(
+            "override_venue_id"
+        )
+
+        if override_venue_value is None:
+            raise ValueError(
+                f"Game {game_id}: override fingerprint "
+                "without override venue"
+            )
+
+        if int(
+            override_venue_value
+        ) != venue_id:
+            raise ValueError(
+                f"Game {game_id}: override venue mismatch"
+            )
 
     venue_elevation_m = float(
         venue["elevation_m"]
@@ -85,12 +138,19 @@ def build_game_venue_row(
         ),
     }
 
+    fingerprint_evidence = {
+        **row,
+        "stadium_id": stadium_id,
+    }
+
+    if override_source_fingerprint is not None:
+        fingerprint_evidence[
+            "override_source_fingerprint"
+        ] = override_source_fingerprint
+
     row["source_fingerprint"] = (
         semantic_hash(
-            {
-                **row,
-                "stadium_id": stadium_id,
-            }
+            fingerprint_evidence
         )
     )
 
@@ -319,38 +379,83 @@ def build_rows(
             game_id
         )
 
-        stadium_value = game.get(
-            "stadium_id"
+        override_venue_value = game.get(
+            "override_venue_id"
         )
 
-        if stadium_value is None:
-            raise ValueError(
-                f"Game {game_id}: missing stadium_id"
+        override_source_fingerprint = None
+
+        if override_venue_value is not None:
+            override_venue_id = int(
+                override_venue_value
             )
 
-        stadium_id = str(
-            stadium_value
-        ).strip()
-
-        if not stadium_id:
-            raise ValueError(
-                f"Game {game_id}: empty stadium_id"
+            venue = venues_by_id.get(
+                override_venue_id
             )
 
-        venue = venues_by_stadium_id.get(
-            stadium_id
-        )
+            if venue is None:
+                raise ValueError(
+                    f"Game {game_id}: override venue "
+                    f"{override_venue_id} not loaded"
+                )
 
-        if venue is None:
-            raise ValueError(
-                f"Game {game_id}: unmapped stadium_id "
-                f"{stadium_id}"
+            fingerprint_value = game.get(
+                "override_source_fingerprint"
             )
+
+            if fingerprint_value is None:
+                raise ValueError(
+                    f"Game {game_id}: missing override "
+                    "source fingerprint"
+                )
+
+            override_source_fingerprint = str(
+                fingerprint_value
+            ).strip()
+
+            if not override_source_fingerprint:
+                raise ValueError(
+                    f"Game {game_id}: empty override "
+                    "source fingerprint"
+                )
+
+        else:
+            stadium_value = game.get(
+                "stadium_id"
+            )
+
+            if stadium_value is None:
+                raise ValueError(
+                    f"Game {game_id}: missing stadium_id"
+                )
+
+            stadium_id = str(
+                stadium_value
+            ).strip()
+
+            if not stadium_id:
+                raise ValueError(
+                    f"Game {game_id}: empty stadium_id"
+                )
+
+            venue = venues_by_stadium_id.get(
+                stadium_id
+            )
+
+            if venue is None:
+                raise ValueError(
+                    f"Game {game_id}: unmapped stadium_id "
+                    f"{stadium_id}"
+                )
 
         game_venue_row = (
             build_game_venue_row(
                 game,
                 venue,
+                override_source_fingerprint=(
+                    override_source_fingerprint
+                ),
             )
         )
 
