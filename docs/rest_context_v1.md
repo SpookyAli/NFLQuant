@@ -164,21 +164,21 @@ Migration, when authorized:
 Historical publication:
 
 ```powershell
-.venv\Scripts\python.exe scripts/publish_team_game_rest_context.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 --batch-size 1000
+.venv\Scripts\python.exe scripts/features/publish_team_game_rest_context.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025 --batch-size 1000
 ```
 
 Independent validation:
 
 ```powershell
-.venv\Scripts\python.exe scripts/validate_team_game_rest_context.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025
+.venv\Scripts\python.exe scripts/features/validate_team_game_rest_context.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025
 ```
 
 Optional later no-op baseline check:
 
 ```powershell
-.venv\Scripts\python.exe scripts/validate_team_game_rest_context.py --seasons 2024 | Out-File rest-before.json -Encoding utf8
-.venv\Scripts\python.exe scripts/publish_team_game_rest_context.py --seasons 2024 --batch-size 1000
-.venv\Scripts\python.exe scripts/validate_team_game_rest_context.py --seasons 2024 --baseline rest-before.json
+.venv\Scripts\python.exe scripts/features/validate_team_game_rest_context.py --seasons 2024 | Out-File rest-before.json -Encoding utf8
+.venv\Scripts\python.exe scripts/features/publish_team_game_rest_context.py --seasons 2024 --batch-size 1000
+.venv\Scripts\python.exe scripts/features/validate_team_game_rest_context.py --seasons 2024 --baseline rest-before.json
 ```
 
 ## Scope exclusions

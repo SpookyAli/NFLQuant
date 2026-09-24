@@ -30,6 +30,7 @@ REQUIRED_SOURCE_COLUMNS = {
     "gametime",
     "away_team",
     "home_team",
+    "stadium_id",
     "spread_line",
     "total_line",
 }
@@ -152,51 +153,30 @@ def adapt_schedule_payload(
         "season": int(payload["season"]),
         "game_type": str(payload["game_type"]),
         "week": int(payload["week"]),
-        "gameday": _optional_date(
-            payload.get("gameday")
-        ),
-        "gametime": _optional_time(
-            payload.get("gametime")
-        ),
+        "gameday": _optional_date(payload.get("gameday")),
+        "gametime": _optional_time(payload.get("gametime")),
         "home_team": payload.get("home_team"),
         "away_team": payload.get("away_team"),
         "home_score": payload.get("home_score"),
         "away_score": payload.get("away_score"),
+        "stadium_id": (str(payload["stadium_id"]) if payload.get("stadium_id") else None),
         "stadium": payload.get("stadium"),
         "location": payload.get("location"),
         "roof": payload.get("roof"),
         "surface": payload.get("surface"),
-        "temperature": _optional_decimal(
-            payload.get("temp")
-        ),
-        "wind": _optional_decimal(
-            payload.get("wind")
-        ),
-        "spread_line": _optional_decimal(
-            payload.get("spread_line")
-        ),
-        "total_line": _optional_decimal(
-            payload.get("total_line")
-        ),
-        "away_moneyline": payload.get(
-            "away_moneyline"
-        ),
-        "home_moneyline": payload.get(
-            "home_moneyline"
-        ),
-        "away_spread_odds": payload.get(
-            "away_spread_odds"
-        ),
-        "home_spread_odds": payload.get(
-            "home_spread_odds"
-        ),
+        "temperature": _optional_decimal(payload.get("temp")),
+        "wind": _optional_decimal(payload.get("wind")),
+        "spread_line": _optional_decimal(payload.get("spread_line")),
+        "total_line": _optional_decimal(payload.get("total_line")),
+        "away_moneyline": payload.get("away_moneyline"),
+        "home_moneyline": payload.get("home_moneyline"),
+        "away_spread_odds": payload.get("away_spread_odds"),
+        "home_spread_odds": payload.get("home_spread_odds"),
         "under_odds": payload.get("under_odds"),
         "over_odds": payload.get("over_odds"),
         "source_updated_at": None,
         "observed_at": observed_at,
-        "source_record_hash": build_source_record_hash(
-            payload
-        ),
+        "source_record_hash": build_source_record_hash(payload),
         "raw_payload": normalized_payload,
     }
 

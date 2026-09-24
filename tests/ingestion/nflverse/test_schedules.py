@@ -1,6 +1,9 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 
+from nfl_quant.ingestion.nflverse.repository import (
+    INSERT_SCHEDULE_SQL,
+)
 from nfl_quant.ingestion.nflverse.schedules import (
     adapt_schedule_payload,
 )
@@ -18,6 +21,7 @@ def test_schedule_adapter_maps_nflverse_fields() -> None:
         "away_score": 12,
         "home_team": "PHI",
         "home_score": 18,
+        "stadium_id": "PHI00",
         "stadium": "Lincoln Financial Field",
         "location": "Home",
         "roof": "outdoors",
@@ -49,6 +53,7 @@ def test_schedule_adapter_maps_nflverse_fields() -> None:
         observed_at=observed_at,
     )
 
+    assert record["stadium_id"] == "PHI00"
     assert record["source_game_id"] == "2018_01_ATL_PHI"
     assert record["temperature"] == Decimal("81")
     assert record["spread_line"] == Decimal("1.0")
@@ -62,3 +67,17 @@ def test_schedule_adapter_maps_nflverse_fields() -> None:
     )
 
     assert len(record["source_record_hash"]) == 64
+
+def test_schedule_insert_persists_stadium_id() -> None:
+    sql = " ".join(
+        str(INSERT_SCHEDULE_SQL).split()
+    )
+
+    assert (
+        "away_score, stadium_id, stadium"
+        in sql
+    )
+    assert (
+        ":away_score, :stadium_id, :stadium"
+        in sql
+    )

@@ -187,7 +187,7 @@ Run from the repository after configuring the existing database environment:
 
 ```powershell
 Set-Location D:\PycharmProjects\NFLQuant
-.\.venv\Scripts\python.exe scripts/run_spread_home_margin_v2.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025
+.\.venv\Scripts\python.exe scripts/modeling/run_spread_home_margin_v2.py --seasons 2018 2019 2020 2021 2022 2023 2024 2025
 ```
 
 The CLI defaults to these seasons. `--output-dir` and `--artifact-dir` can override

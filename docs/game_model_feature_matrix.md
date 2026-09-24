@@ -197,15 +197,15 @@ After reviewing and confirming the intended database is at 7fb07a7b6017:
 ```powershell
 python -m alembic upgrade a3a6377a19d8
 python -m alembic current
-python scripts/publish_game_model_matrix.py --seasons 2018 --batch-size 500
-python scripts/validate_game_model_matrix.py --seasons 2018
+python scripts/modeling/publish_game_model_matrix.py --seasons 2018 --batch-size 500
+python scripts/modeling/validate_game_model_matrix.py --seasons 2018
 ```
 
 Record the row count and MAX(updated_at), then run the no-op check:
 
 ```powershell
-python scripts/publish_game_model_matrix.py --seasons 2018 --batch-size 500
-python scripts/validate_game_model_matrix.py --seasons 2018
+python scripts/modeling/publish_game_model_matrix.py --seasons 2018 --batch-size 500
+python scripts/modeling/validate_game_model_matrix.py --seasons 2018
 ```
 
 Expect Rows changed: 0, zero invariant violations, and unchanged matrix count and
