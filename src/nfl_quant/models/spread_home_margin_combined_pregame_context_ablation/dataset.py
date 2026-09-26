@@ -307,6 +307,11 @@ def prepare_cohort(matrix_rows, context_rows, venue_rows, cohort):
     return eligible, exclusions, summary
 
 
+def _fingerprint_scalar(value):
+    """Preserve semantic values while making NumPy scalars canonical-JSON safe."""
+    return value.item() if isinstance(value, np.generic) else value
+
+
 def experiment_fingerprint(rows, cohort):
     ordered = sorted(rows, key=lambda r: (utc(r["kickoff_at"]), r["game_id"]))
     return build_source_record_hash(
@@ -320,13 +325,13 @@ def experiment_fingerprint(rows, cohort):
             "temporal_limitations": cohort.temporal_limitations,
             "eligible_games": [
                 [
-                    r["game_id"],
+                    _fingerprint_scalar(r["game_id"]),
                     r["source_fingerprint"],
                     r["game_venue_source_fingerprint"],
                     r["home_context_source_fingerprint"],
                     r["away_context_source_fingerprint"],
-                    [r[f] for f in ADDED_COLUMNS],
-                    r["target_home_margin"],
+                    [_fingerprint_scalar(r[f]) for f in ADDED_COLUMNS],
+                    _fingerprint_scalar(r["target_home_margin"]),
                 ]
                 for r in ordered
             ],

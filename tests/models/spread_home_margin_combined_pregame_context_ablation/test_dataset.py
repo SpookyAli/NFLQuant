@@ -462,3 +462,51 @@ def test_mixed_candidate_and_eligible_summary(inputs):
     assert summary["matrix_games_by_season"]["2024"] == 2
     assert summary["eligible_games_by_season"]["2024"] == 1
     assert summary["excluded_games_by_season"]["2024"] == 1
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("qb1_prior_team_games", np.int64(3)),
+        ("qb1_prior_team_games", np.int32(3)),
+        ("rest_hours_since_previous_kickoff", np.float32(168.1)),
+        ("rest_hours_since_previous_kickoff", np.float64(168.1)),
+    ],
+)
+def test_numpy_preparation_fingerprint_equivalence(inputs, field, value):
+    native = deepcopy(inputs)
+    native[1][0][field] = value.item()
+    inputs[1][0][field] = value
+    numpy_rows = prepare(inputs)[0]
+    native_rows = prepare(native)[0]
+    assert isinstance(numpy_rows[0][f"home_{field}"], type(value))
+    assert d.experiment_fingerprint(numpy_rows, COHORTS["primary"]) == d.experiment_fingerprint(
+        native_rows, COHORTS["primary"]
+    )
+
+
+def test_fingerprint_numpy_payload_and_null_preservation(inputs):
+    inputs[1][0]["qb1_prior_team_games"] = None
+    for field in ("rest_hours_since_previous_kickoff", "short_rest_flag", "extended_rest_flag"):
+        inputs[1][1][field] = None
+    native_rows = prepare(inputs)[0]
+    numpy_rows = deepcopy(native_rows)
+    for field in ("game_id", *ADDED_COLUMNS, "target_home_margin"):
+        value = numpy_rows[0][field]
+        if isinstance(value, bool):
+            numpy_rows[0][field] = np.bool_(value)
+        elif isinstance(value, int):
+            numpy_rows[0][field] = np.int64(value)
+        elif isinstance(value, float):
+            numpy_rows[0][field] = np.float64(value)
+    before = deepcopy(numpy_rows)
+    expected = d.experiment_fingerprint(native_rows, COHORTS["primary"])
+    assert d.experiment_fingerprint(numpy_rows, COHORTS["primary"]) == expected
+    assert d.experiment_fingerprint(numpy_rows, COHORTS["primary"]) == expected
+    assert numpy_rows == before
+    assert numpy_rows[0]["home_qb1_prior_team_games"] is None
+    assert numpy_rows[0]["away_rest_hours_since_previous_kickoff"] is None
+    numpy_rows[0]["updated_at"] = "irrelevant clock"
+    assert d.experiment_fingerprint(numpy_rows, COHORTS["primary"]) == expected
+    numpy_rows[0]["target_home_margin"] += np.int64(1)
+    assert d.experiment_fingerprint(numpy_rows, COHORTS["primary"]) != expected
