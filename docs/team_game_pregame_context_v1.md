@@ -180,3 +180,194 @@ This milestone contains no predictive experiment, predictive conclusion, or mode
 promotion. Game Matrix V1/V2 and model code remain unchanged. No live publication,
 validation, migration application, or historical data modification is part of
 this implementation task; no realized live results are asserted here.
+
+## Realized Historical Validation
+
+The following records the completed live historical validation separately from
+the frozen implementation contract above.
+
+### Migration
+
+Migration `0019_create_team_game_pregame_context_v1.py` was applied successfully.
+
+- Revision: `29d1f30457b8`.
+- Parent: `18c0e2f346a7`.
+- Alembic current: `29d1f30457b8`.
+- Alembic head: `29d1f30457b8`.
+
+The reviewed migration created only
+`features.team_game_pregame_context`, its two indexes, and advanced the Alembic
+revision. Existing feature tables and historical source rows were not modified by
+the migration.
+
+### Historical publication population
+
+Validated seasons:
+
+2018-2025
+
+Canonical target games:
+
+2,227
+
+Expected integrated team-game rows:
+
+4,454
+
+Stored integrated team-game rows:
+
+4,454
+
+Rows by season:
+
+| Season | Team-game rows |
+| --- | ---: |
+| 2018 | 534 |
+| 2019 | 534 |
+| 2020 | 538 |
+| 2021 | 570 |
+| 2022 | 568 |
+| 2023 | 570 |
+| 2024 | 570 |
+| 2025 | 570 |
+
+Initial publication was performed in two stages:
+
+- 2018: 267 target games, 534 team rows, 534 rows changed.
+- 2019-2025: 1,960 target games, 3,920 team rows, 3,920 rows changed.
+
+The complete 2018-2025 rerun produced:
+
+- target games: 2,227
+- team rows: 4,454
+- rows changed: 0
+
+This establishes no-op publication behavior for the observed unchanged upstream
+state.
+
+### Independent validation
+
+The independent validator reported:
+
+- expected team rows: 4,454
+- stored team rows: 4,454
+- violation count: 0
+
+No missing, extra, duplicate, identity-mismatched, version-mismatched,
+kickoff-mismatched, venue-mismatched, lineage-mismatched, predictor-mismatched,
+or fingerprint-mismatched integrated rows were reported.
+
+### QB Context distribution
+
+| Resolution | Rows |
+| --- | ---: |
+| resolved | 4,436 |
+| missing | 18 |
+| ambiguous | 0 |
+
+The 18 unresolved rows remain valid semantic observations. Nullable QB predictors
+were preserved rather than converted to zero.
+
+### Availability distribution
+
+| Coverage status | Rows |
+| --- | ---: |
+| present | 4,432 |
+| missing_source | 21 |
+| no_eligible_pregame_rows | 1 |
+
+Availability source time basis:
+
+| Source time basis | Rows |
+| --- | ---: |
+| source_modified | 3,863 |
+| missing_source | 21 |
+| week_aligned_backfill | 570 |
+
+The 570 `week_aligned_backfill` rows correspond to the historical 2025
+non-strict sensitivity-era source contract. Integration does not relabel them as
+strict PIT.
+
+All nine Availability predictors are NULL on the 22 rows whose coverage is
+`missing_source` or `no_eligible_pregame_rows`.
+
+### Rest Context missingness
+
+Rest cold-start semantics were preserved:
+
+- `rest_hours_since_previous_kickoff`: 256 NULL rows
+- `short_rest_flag`: 256 NULL rows
+- `extended_rest_flag`: 256 NULL rows
+
+Both schedule-count predictors were complete:
+
+- `games_in_prior_14_days`: 0 NULL rows
+- `games_in_prior_21_days`: 0 NULL rows
+
+Cold-start NULLs were not converted to zero.
+
+### Travel Context completeness
+
+All three Travel predictors were complete across all 4,454 rows:
+
+- `distance_from_home_anchor_km`: 0 NULL rows
+- `timezone_shift_from_home_anchor_hours`: 0 NULL rows
+- `absolute_timezone_shift_from_home_anchor_hours`: 0 NULL rows
+
+No Travel/Game Venue lineage violations were reported.
+
+### Integrated predictor missingness
+
+Observed QB predictor NULL counts:
+
+- `qb1_changed_from_previous_game`: 285
+- `qb1_prior_team_games`: 18
+- `qb1_prior_season_games`: 18
+- `qb1_consecutive_team_games`: 18
+- `team_qb1_changes_season_prior`: 0
+- `qb1_season_share_prior`: 274
+
+These NULLs retain the upstream QB semantic meaning and are not treated as
+publication failures.
+
+### No-op verification
+
+After the complete historical publication and successful validation, the exact
+2018-2025 publication was repeated.
+
+Result:
+
+`Rows changed: 0`
+
+The subsequent independent validation again reported:
+
+`violation_count: 0`
+
+The observed maximum persistence timestamp remained unchanged:
+
+`2026-09-24 16:00:48.836545-06:00`
+
+This confirms that, for this unchanged upstream snapshot, the integrated
+null-safe upsert did not advance `updated_at` on a no-op rerun.
+
+### Interpretation boundary
+
+This validation establishes structural and semantic correctness of the integrated
+Team Game Pregame Context V1 layer for the currently reconstructed 2018-2025
+historical corpus.
+
+It does not strengthen the temporal guarantees of any upstream source:
+
+- QB historical source/revision limitations remain.
+- Availability 2018-2024 remains source-modification-time filtering over retained
+  records.
+- Availability 2025 remains non-strict `week_aligned_backfill`.
+- Rest remains based on current canonical game chronology.
+- Venue/Travel remains based on current canonical venue resolution and frozen
+  corrections.
+
+No predictive experiment has been performed on the combined context block.
+
+No Game Matrix version has been changed.
+
+No spread model has been promoted or modified.
