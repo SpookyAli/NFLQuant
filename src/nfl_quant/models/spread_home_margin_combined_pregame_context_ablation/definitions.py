@@ -104,3 +104,28 @@ def validate_feature_contract():
         or TREATMENT_COLUMNS != (*CONTROL_COLUMNS, *ADDED_COLUMNS)
     ):
         raise ValueError("Frozen feature order drifted")
+
+
+# Frozen statistical and treatment-neutral prediction contracts.
+BOOTSTRAP_RESAMPLES = 20_000
+BOOTSTRAP_SEED = 42
+BOOTSTRAP_CONFIDENCE_LEVEL = 0.95
+BOOTSTRAP_METHOD = "paired game-level percentile"
+PREDICTION_COLUMNS = (
+    "game_id",
+    "season",
+    "kickoff_at",
+    "home_team_id",
+    "away_team_id",
+    "actual_home_margin",
+    "control_predicted_home_margin",
+    "control_error",
+    "control_absolute_error",
+    "control_squared_error",
+    "treatment_predicted_home_margin",
+    "treatment_error",
+    "treatment_absolute_error",
+    "treatment_squared_error",
+    "absolute_error_improvement",
+    "squared_error_improvement",
+)

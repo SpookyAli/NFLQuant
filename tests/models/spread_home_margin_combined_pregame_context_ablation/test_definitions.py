@@ -106,3 +106,28 @@ def test_cohorts():
     assert d.requested_cohorts("sensitivity") == (s,)
     with pytest.raises(ValueError):
         d.requested_cohorts("invalid")
+
+
+def test_statistical_constants_and_prediction_fields():
+    assert d.BOOTSTRAP_RESAMPLES == 20_000
+    assert d.BOOTSTRAP_SEED == 42
+    assert d.BOOTSTRAP_CONFIDENCE_LEVEL == 0.95
+    assert d.BOOTSTRAP_METHOD == "paired game-level percentile"
+    assert d.PREDICTION_COLUMNS == (
+        "game_id",
+        "season",
+        "kickoff_at",
+        "home_team_id",
+        "away_team_id",
+        "actual_home_margin",
+        "control_predicted_home_margin",
+        "control_error",
+        "control_absolute_error",
+        "control_squared_error",
+        "treatment_predicted_home_margin",
+        "treatment_error",
+        "treatment_absolute_error",
+        "treatment_squared_error",
+        "absolute_error_improvement",
+        "squared_error_improvement",
+    )
