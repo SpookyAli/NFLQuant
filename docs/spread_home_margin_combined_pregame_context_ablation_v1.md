@@ -423,3 +423,212 @@ The first live historical result may be observed only after implementation and
 evaluation contracts are frozen. Results must later be appended in a separate
 section without rewriting this pre-registration. No realized-results section is
 created now. Committing or pushing this document is not part of this task.
+
+## Realized Results
+
+These supplied, already-observed artifact results were observed only after the
+pre-registration and implementation were frozen. The implementation freeze was
+`9ca3256f535b84263eb57b9070e68689263182d6`, tagged
+`spread-home-margin-combined-pregame-context-ablation-v1-freeze`.
+The live run used `--cohort all`. PRIMARY and SENSITIVITY were loaded from one
+READ ONLY / REPEATABLE READ 2018-2025 snapshot, as pre-registered. No source code
+was modified between the implementation freeze and observing these results.
+Generated artifact files are not committed as part of this documentation closeout.
+The values below are recorded as supplied; the experiment was not rerun and metrics
+were not recomputed for this closeout.
+
+### Realized source and feature contract
+
+| Contract | Value |
+| --- | --- |
+| Matrix | `game_matrix_v1` |
+| Integrated context | `team_game_pregame_context_v1` |
+| Game Venue | `game_venue_context_v1` |
+| CONTROL raw predictors | 120 |
+| Added context predictors | 48 |
+| TREATMENT raw predictors | 168 |
+| CONTROL transformed features, every fold | 228 |
+| TREATMENT transformed features, every fold | 292 |
+
+The transformed counts arise from the frozen preprocessing pipeline and its
+missing indicators. No post-hoc feature engineering occurred.
+
+### PRIMARY population and folds
+
+Cohort: `primary_strict`. Requested seasons: 2018-2024. OOF seasons: 2019-2024.
+The temporal standard remains source-modification-time filtering over retained
+source records, subject to the pre-registered combined-source limitations.
+
+| Season | Matrix games | Eligible games | Excluded games |
+| --- | ---: | ---: | ---: |
+| 2018 | 267 | 266 | 1 |
+| 2019 | 267 | 267 | 0 |
+| 2020 | 269 | 267 | 2 |
+| 2021 | 285 | 285 | 0 |
+| 2022 | 284 | 281 | 3 |
+| 2023 | 285 | 277 | 8 |
+| 2024 | 285 | 284 | 1 |
+
+Unique excluded games: **15**. Exclusion side records: **22**.
+Eligible population including training-only 2018: **1927**. OOF games: **1661**.
+
+| Season | Exclusion reason | Unique games |
+| --- | --- | ---: |
+| 2018 | `missing_source` | 1 |
+| 2020 | `missing_source` | 1 |
+| 2020 | `no_eligible_pregame_rows` | 1 |
+| 2022 | `missing_source` | 3 |
+| 2023 | `missing_source` | 8 |
+| 2024 | `missing_source` | 1 |
+
+Experiment fingerprint:
+`8597b588216d6d1d2ac2929525dc52222dc25b849ed2928cacd6acda7b4c5ede`.
+
+Feature counts in the following table are CONTROL / TREATMENT.
+
+| Training seasons | Test season | n_train | n_test | Raw | Transformed |
+| --- | --- | ---: | ---: | --- | --- |
+| 2018 | 2019 | 266 | 267 | 120 / 168 | 228 / 292 |
+| 2018-2019 | 2020 | 533 | 267 | 120 / 168 | 228 / 292 |
+| 2018-2020 | 2021 | 800 | 285 | 120 / 168 | 228 / 292 |
+| 2018-2021 | 2022 | 1085 | 281 | 120 / 168 | 228 / 292 |
+| 2018-2022 | 2023 | 1366 | 277 | 120 / 168 | 228 / 292 |
+| 2018-2023 | 2024 | 1643 | 284 | 120 / 168 | 228 / 292 |
+
+### PRIMARY aggregate OOF results
+
+| Metric | CONTROL | TREATMENT |
+| --- | ---: | ---: |
+| MAE | 11.204929220549575 | 11.849038730622365 |
+| RMSE | 14.341760258870568 | 15.293795432889597 |
+| Mean actual margin | 1.5996387718242022 | 1.5996387718242022 |
+| Mean predicted margin | 1.1519828583797944 | 0.8220152272507714 |
+| Mean error | -0.44765591344440814 | -0.7776235445734307 |
+
+The improvement convention remains **positive = CONTROL error - TREATMENT error**.
+Observed aggregate MAE improvement: **-0.6441095100727896**.
+Observed aggregate RMSE improvement: **-0.9520351740190289**.
+**TREATMENT performed worse on both aggregate OOF metrics.**
+
+### PRIMARY paired bootstrap and season direction
+
+Configuration: **20,000 resamples**, **seed 42**, **95%** confidence,
+**paired game-level percentile**.
+
+| Improvement quantity | Observed mean | Bootstrap replicate mean | 95% CI |
+| --- | ---: | ---: | --- |
+| MAE | -0.644109510072788 | -0.6454895752547096 | [-0.8724431296929132, -0.4197246494745805] |
+| Mean squared error | -28.214091420155533 | -28.262190839332373 | [-36.93883110159098, -19.797842541432402] |
+
+Both confidence intervals are entirely below zero. The second interval is **MSE
+improvement, not RMSE improvement**. Observed paired-difference means and bootstrap
+replicate means are reported separately.
+
+Across **6** test seasons, TREATMENT had better MAE in **1 of 6** and better RMSE in
+**1 of 6**. Season direction is descriptive and did not participate in promotion.
+
+### PRIMARY promotion gate outcome
+
+| Frozen condition | Observed value | Outcome |
+| --- | ---: | --- |
+| Aggregate MAE improvement > 0 | -0.6441095100727896 | FAILED |
+| Aggregate RMSE improvement > 0 | -0.9520351740190289 | FAILED |
+| MAE improvement 95% CI lower bound > 0 | -0.8724431296929132 | FAILED |
+| MSE improvement 95% CI lower bound > 0 | -36.93883110159098 | FAILED |
+
+All four frozen conditions failed. **Promotion eligible: false.**
+The runner field `promotion_authorized=true` means PRIMARY is the cohort authorized
+to be evaluated by the promotion gate; it does **not** mean promotion occurred.
+Because `eligible=false`, the treatment is **NOT promotion-eligible**.
+**No model is promoted.**
+
+### SENSITIVITY population and folds
+
+Cohort: `sensitivity_2025_backfill`. Requested seasons: 2018-2025.
+OOF seasons: 2019-2025. Temporal label: `non_strict_week_aligned_sensitivity`.
+2025 historical rows are **NON-STRICT PIT**, use `week_aligned_backfill`, and remain
+non-promotional. The 2018-2024 eligibility rules remain identical to PRIMARY.
+
+| Season | Matrix games | Eligible games | Excluded games |
+| --- | ---: | ---: | ---: |
+| 2018 | 267 | 266 | 1 |
+| 2019 | 267 | 267 | 0 |
+| 2020 | 269 | 267 | 2 |
+| 2021 | 285 | 285 | 0 |
+| 2022 | 284 | 281 | 3 |
+| 2023 | 285 | 277 | 8 |
+| 2024 | 285 | 284 | 1 |
+| 2025 | 285 | 285 | 0 |
+
+Unique excluded games: **15**. Exclusion side records: **22**.
+Eligible population including training-only 2018: **2212**. OOF games: **1946**.
+
+Experiment fingerprint:
+`3558d75b1bd540468f35543a2dc5f203e17b0a941f5655a5ebb32af2a47ba549`.
+
+The first six folds are identical to PRIMARY. The additional fold is:
+
+| Training seasons | Test season | n_train | n_test | Raw CONTROL / TREATMENT | Transformed CONTROL / TREATMENT |
+| --- | --- | ---: | ---: | --- | --- |
+| 2018-2024 | 2025 | 1927 | 285 | 120 / 168 | 228 / 292 |
+
+### SENSITIVITY aggregate OOF results
+
+| Metric | CONTROL | TREATMENT |
+| --- | ---: | ---: |
+| MAE | 11.072032511012951 | 11.603683395028675 |
+| RMSE | 14.176572536133241 | 14.980150757623603 |
+| Mean actual margin | 1.6623843782117163 | 1.6623843782117163 |
+| Mean predicted margin | 1.3726453124174474 | 1.113814918889032 |
+| Mean error | -0.2897390657942691 | -0.5485694593226845 |
+
+Observed aggregate MAE improvement: **-0.5316508840157237**.
+Observed aggregate RMSE improvement: **-0.803578221490362**.
+**TREATMENT again performed worse on both aggregate metrics.**
+
+### SENSITIVITY paired bootstrap and season direction
+
+The same frozen configuration applies: 20,000 resamples, seed 42, 95% confidence,
+paired game-level percentile.
+
+| Improvement quantity | Observed mean | Bootstrap replicate mean | 95% CI |
+| --- | ---: | ---: | --- |
+| MAE | -0.5316508840157205 | -0.5313397037385705 | [-0.7267396448000196, -0.33829741944240965] |
+| Mean squared error | -23.429707848883726 | -23.43365762410964 | [-30.811366719864548, -16.266621384284772] |
+
+Again both intervals are entirely below zero; the squared-error interval is an
+MSE improvement interval, not an RMSE improvement interval.
+Across **7** test seasons, TREATMENT had better MAE in **2 of 7** and better RMSE in
+**2 of 7**. These season-direction counts are descriptive only.
+
+### SENSITIVITY promotion boundary
+
+`promotion_authorized=false`; `eligible=false`.
+Interpretation: **Non-promotional cohort; sensitivity only.**
+Sensitivity cannot promote, rescue PRIMARY, override PRIMARY, or alter the PRIMARY
+gate conclusion. Even if its metrics had been positive, it would remain
+non-promotional under the pre-registration.
+
+### Final experiment conclusion
+
+Under the frozen Ridge architecture, adding the exact 48-predictor combined
+pregame context representation to Game Matrix V1 materially worsened historical
+OOF home-margin prediction on the PRIMARY cohort. This is stronger than merely
+failing to find a benefit: aggregate MAE worsened, aggregate RMSE worsened, and
+both the paired MAE-improvement CI and paired MSE-improvement CI were entirely
+below zero.
+
+The exact frozen combined representation did not add useful incremental linear
+signal beyond Game Matrix V1 under Ridge(alpha=10) and, in this experiment,
+degraded predictive performance. This does not establish that quarterbacks,
+injuries, rest, travel, or venue do not matter, or that contextual information is
+generally useless.
+
+Multicollinearity, redundant information, nonlinear effects, representation
+limitations, and interaction structure are hypotheses for future experiments only;
+none was established by this experiment. Individual component attribution cannot
+be inferred from the combined experiment. Previous component ablations remain the
+proper evidence for their own frozen representations.
+
+There are no Game Matrix version changes, no production model changes, and no
+production model is promoted.
