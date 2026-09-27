@@ -1,6 +1,7 @@
 """Frozen source-derived feature order and historical populations."""
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from nfl_quant.features.team_game_pregame_context.definitions import (
     TEAM_CONTEXT_PREDICTORS,
@@ -129,3 +130,6 @@ PREDICTION_COLUMNS = (
     "absolute_error_improvement",
     "squared_error_improvement",
 )
+
+# Cohort artifacts only; no production model output.
+DEFAULT_OUTPUT_DIR = Path("outputs/experiments") / EXPERIMENT_VERSION
