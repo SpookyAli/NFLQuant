@@ -51,8 +51,9 @@ def test_contract():
         assert name in imports
 
 
-def test_package_has_no_persistence_imports():
-    for path in Path(d.__file__).parent.glob("*.py"):
+def test_checkpoint1_pure_modules_have_no_persistence_imports():
+    for filename in ("__init__.py", "definitions.py", "fingerprint.py", "builder.py"):
+        path = Path(d.__file__).parent / filename
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
             modules = (
