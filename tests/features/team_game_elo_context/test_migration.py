@@ -24,7 +24,9 @@ def test_migration_contract():
     scripts = ScriptDirectory.from_config(config)
     revisions = list(scripts.walk_revisions())
     assert sum(r.revision == module.revision for r in revisions) == 1
-    assert scripts.get_heads() == [module.revision]
+    stored_revision = scripts.get_revision(module.revision)
+    assert stored_revision.revision == "3ae72b90c614"
+    assert stored_revision.down_revision == "29d1f30457b8"
     output = StringIO()
     context = MigrationContext.configure(
         dialect_name="postgresql", opts={"as_sql": True, "output_buffer": output}
