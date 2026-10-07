@@ -11,7 +11,13 @@ SCRIPTS = Path(__file__).resolve().parents[3] / "scripts" / "features"
 
 
 def test_independent_history_validation_sql():
-    sql = (SCRIPTS / "validate_team_game_pregame_pbp.sql").read_text(encoding="utf-8")
+    from importlib.resources import files
+
+    sql = (
+        files("nfl_quant.features.team_game_pregame_pbp")
+        .joinpath("validation.sql")
+        .read_text(encoding="utf-8")
+    )
     assert "h.kickoff_at < t.kickoff_at" in sql
     assert "h.game_id <> t.game_id" in sql
     assert "h.kickoff_at <= t.kickoff_at" not in sql

@@ -55,3 +55,6 @@ select = [
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
+
+[tool.setuptools.package-data]
+"nfl_quant.features.team_game_pregame_pbp" = ["validation.sql"]
