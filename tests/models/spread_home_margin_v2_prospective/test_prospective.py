@@ -72,7 +72,7 @@ def test_round_trip_provenance_order_and_unlabeled_targets(tmp_path):
     assert artifact["raw_feature_count"] == 120 and artifact["matchup_feature_count"] == 27
     manifest = json.loads(result.manifest_path.read_text())
     assert "fitted_pipeline" not in manifest
-    assert set(manifest) == set(artifact) - {"fitted_pipeline"}
+    assert set(manifest) == (set(artifact) - {"fitted_pipeline"}) | {"predictions_sha256"}
     assert manifest["training_data_fingerprint"] == artifact["training_data_fingerprint"]
     predictions = list(csv.DictReader(result.predictions_path.open()))
     assert [int(r["game_id"]) for r in predictions] == [10, 11, 12]
