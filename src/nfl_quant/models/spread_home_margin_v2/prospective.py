@@ -198,13 +198,14 @@ def run_from_rows(
         "library_versions": {n: version(n) for n in ("numpy", "scikit-learn", "scipy", "joblib")},
     }
     predictions = predict_home_margins(artifact, targets)
+    artifact["prediction_generated_at"] = datetime.now(UTC).isoformat()
+    artifact["generator"] = "spread_home_margin_v2_prospective"
     if len(predictions) != len(targets) or not np.isfinite(predictions).all():
         raise ValueError("Predictions must be finite and exactly one per target game")
     run_name = f"season_{season}_week_{week:02d}"
     artifact_path = Path(artifact_dir) / run_name / f"{SPREAD_HOME_MARGIN_V2_VERSION}.joblib"
     output = Path(output_dir) / run_name
     manifest = {k: val for k, val in artifact.items() if k != "fitted_pipeline"}
-    manifest_text = json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False) + "\n"
     save_artifact(artifact, artifact_path)
     output.mkdir(parents=True, exist_ok=True)
     predictions_path, manifest_path = output / "predictions.csv", output / "manifest.json"
@@ -219,6 +220,8 @@ def run_from_rows(
                     "predicted_home_margin": prediction,
                 }
             )
+    manifest["predictions_sha256"] = hashlib.sha256(predictions_path.read_bytes()).hexdigest()
+    manifest_text = json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False) + "\n"
     manifest_path.write_text(manifest_text, encoding="utf-8")
     return ProspectiveResult(artifact_path, predictions_path, manifest_path, manifest)
 
