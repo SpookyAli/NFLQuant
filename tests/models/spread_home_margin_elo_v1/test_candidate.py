@@ -1,6 +1,7 @@
 """Synthetic production candidate contracts; no live database or evaluation runs."""
 
 import csv
+import hashlib
 import importlib.util
 import json
 import sys
@@ -21,6 +22,11 @@ from nfl_quant.models.spread_home_margin_elo_v1 import definitions as c
 from nfl_quant.models.spread_home_margin_elo_v1 import prospective as p
 
 T = datetime(2026, 10, 2, 0, 15, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def publication_clock(monkeypatch):
+    monkeypatch.setattr(p, "utc_now", lambda: T - timedelta(hours=1))
 
 
 def matrix(i, target=False, **changes):
@@ -78,6 +84,7 @@ def run(tmp_path, training=None, targets=None, historical=None, prospective=None
         else prospective,
         season=2026,
         week=4,
+        information_cutoff_at=T - timedelta(hours=2),
         output_dir=tmp_path / "outputs",
         artifact_dir=tmp_path / "artifacts",
     )
@@ -343,6 +350,14 @@ def test_snapshot_bulk_reads_close_before_fit(tmp_path, monkeypatch):
         conn.begin.return_value.__exit__.assert_called_once()
         return build_pipeline()
 
+    def clock():
+        engine.connect.return_value.__exit__.assert_called_once()
+        conn.begin.return_value.__exit__.assert_called_once()
+        assert len(calls) == 5
+        return T - timedelta(hours=1)
+
+    monkeypatch.setattr(p, "utc_now", clock)
+
     monkeypatch.setattr(p, "build_pipeline", build)
     p.run_spread_home_margin_elo_v1_prospective(
         engine, 2026, 4, output_dir=tmp_path / "out", artifact_dir=tmp_path / "art"
@@ -535,3 +550,46 @@ def test_no_production_asserts_or_v2_dependency():
     assert not any(isinstance(node, ast.Assert) for node in ast.walk(tree))
     for path in Path(c.__file__).parent.glob("*.py"):
         assert "spread_home_margin_v2" not in path.read_text()
+
+
+def test_publication_metadata_and_unchanged_prediction_bytes(tmp_path, monkeypatch):
+    first = run(tmp_path / "first")
+    monkeypatch.setattr(p, "utc_now", lambda: T - timedelta(minutes=30))
+    second = run(tmp_path / "second")
+    assert first.predictions_path.read_bytes() == second.predictions_path.read_bytes()
+    assert (
+        first.manifest["predictions_sha256"]
+        == hashlib.sha256(first.predictions_path.read_bytes()).hexdigest()
+    )
+    cutoff = datetime.fromisoformat(first.manifest["information_cutoff_at"])
+    generated = datetime.fromisoformat(first.manifest["prediction_generated_at"])
+    assert cutoff.tzinfo == UTC and generated.tzinfo == UTC
+    assert cutoff <= generated <= T
+    saved = a.load_artifact(first.artifact_path)
+    assert json.loads(
+        json.dumps({k: v for k, v in saved.items() if k != "fitted_pipeline"})
+    ) == json.loads(first.manifest_path.read_text())
+
+
+@pytest.mark.parametrize("clock", [T - timedelta(hours=3), T + timedelta(microseconds=1)])
+def test_invalid_generation_clock_no_files(tmp_path, monkeypatch, clock):
+    monkeypatch.setattr(p, "utc_now", lambda: clock)
+    with pytest.raises(ValueError, match="Generation"):
+        run(tmp_path)
+    assert not (tmp_path / "artifacts").exists()
+
+
+def test_invalid_information_cutoff(tmp_path):
+    training, targets = [matrix(1), matrix(2)], [matrix(10, True)]
+    with pytest.raises(ValueError, match="Information cutoff"):
+        p.run_from_rows(
+            training,
+            targets,
+            elo(training),
+            elo(targets, True),
+            season=2026,
+            week=4,
+            information_cutoff_at=T,
+            output_dir=tmp_path,
+            artifact_dir=tmp_path,
+        )
