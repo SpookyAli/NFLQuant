@@ -27,7 +27,10 @@ def test_chain_and_postgres_upgrade_downgrade():
     module = migration()
     config = Config(str(ROOT / "alembic.ini"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == [module.revision]
+    assert module.revision in {
+        revision.revision for revision in scripts.iterate_revisions("heads", "base")
+    }
+    assert len(scripts.get_heads()) == 1
     assert module.down_revision == "6c82e9a413f0"
     output = StringIO()
     context = MigrationContext.configure(
