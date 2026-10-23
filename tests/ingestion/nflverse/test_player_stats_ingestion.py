@@ -19,6 +19,7 @@ class Engine:
         self.c = Connection()
         self.status = None
         self.metadata = {}
+        self.next_run_id = 1
 
     @contextmanager
     def begin(self):
@@ -38,7 +39,9 @@ def setup(monkeypatch):
     def create(c, **kw):
         assert kw["source_id"] == 1 and kw["dataset_name"] == "player_stats_weekly"
         engine.status = "running"
-        return 1
+        run_id = engine.next_run_id
+        engine.next_run_id += 1
+        return run_id
 
     def success(c, **kw):
         engine.status = "succeeded"
@@ -63,9 +66,10 @@ def setup(monkeypatch):
     return engine, calls
 
 
-def test_success_counter_metadata_and_drift(setup):
+def test_success_counter_metadata_and_additional_fields(setup, caplog):
     engine, calls = setup
-    result = p.ingest_player_stats(engine, [2025, 2024, 2024], batch_size=1)
+    with caplog.at_level("INFO", logger=p.__name__):
+        result = p.ingest_player_stats(engine, [2025, 2024, 2024], batch_size=1)
     assert result.seasons == (2024, 2025) and calls == [[2024], [2025]]
     assert (
         result.records_extracted
@@ -76,6 +80,9 @@ def test_success_counter_metadata_and_drift(setup):
     assert result.existing_versions_reused == 0
     assert engine.status == "succeeded" and engine.metadata["records_inserted"] == 2
     assert "extra_stat" in result.additional_source_fields[0][1]
+    assert "additional source fields" in caplog.text
+    assert all(record.levelname == "INFO" for record in caplog.records)
+    assert "drift" not in caplog.text.lower()
 
 
 @pytest.mark.parametrize("bad_source", [True, False])
@@ -100,11 +107,32 @@ def test_later_season_failure_rolls_back_everything(setup, monkeypatch, bad_sour
 
 def test_reingestion_counts(setup):
     engine, calls = setup
-    p.ingest_player_stats(engine, [2024])
+    first = p.ingest_player_stats(engine, [2024])
+    assert (
+        first.records_extracted,
+        first.new_versions_inserted,
+        first.existing_versions_reused,
+        first.observations_inserted,
+    ) == (1, 1, 0, 1)
+    original_versions = deepcopy(engine.c.versions)
+    original_memberships = deepcopy(engine.c.memberships)
     result = p.ingest_player_stats(engine, [2024])
+    assert result.ingestion_run_id != first.ingestion_run_id
+    assert result.records_extracted == 1
     assert result.new_versions_inserted == 0 and result.existing_versions_reused == 1
-    # Same mocked run ID demonstrates duplicate membership arbitration too.
-    assert result.observations_inserted == 0
+    assert result.observations_inserted == 1
+    assert len(engine.c.versions) == 1 and len(engine.c.memberships) == 2
+    assert engine.c.versions == original_versions
+    version = next(iter(engine.c.versions.values()))
+    assert version["ingestion_run_id"] == first.ingestion_run_id
+    version_id = version["raw_player_stats_id"]
+    assert (
+        engine.c.memberships[(first.ingestion_run_id, version_id)]
+        == original_memberships[(first.ingestion_run_id, version_id)]
+    )
+    assert (result.ingestion_run_id, version_id) in engine.c.memberships
+    assert engine.metadata["ingestion_run_id"] == result.ingestion_run_id
+    assert engine.metadata["records_inserted"] == 0
 
 
 def test_persistence_failure_rolls_back_versions_and_observations(setup, monkeypatch):

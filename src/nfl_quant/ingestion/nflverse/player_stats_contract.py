@@ -57,6 +57,11 @@ def _normalize(value):
 
 
 def validate_schema(frame):
+    """Validate required projections and report other fields neutrally.
+
+    REQUIRED is not a complete source-schema baseline: audited weekly snapshots
+    have approximately 150 columns. Additional fields alone do not imply drift.
+    """
     if not isinstance(frame, pl.DataFrame) or frame.height == 0:
         raise ValueError("Expected a nonempty player-stat source partition")
     schema = frame.schema

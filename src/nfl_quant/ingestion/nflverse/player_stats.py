@@ -50,7 +50,7 @@ def ingest_player_stats(engine, seasons, *, batch_size=1000):
             started_at=datetime.now(UTC),
         )
     extracted = inserted = reused = observations = 0
-    drift = []
+    additional_fields = []
     try:
         with engine.begin() as connection:
             # Acquire all locks in canonical order before any fetch or observation.
@@ -61,11 +61,9 @@ def ingest_player_stats(engine, seasons, *, batch_size=1000):
                 observed = datetime.now(UTC)
                 extracted += frame.height
                 records, extras = adapt_snapshot(frame, season=season, observed_at=observed)
-                drift.append((season, extras))
+                additional_fields.append((season, extras))
                 if extras:
-                    logger.warning(
-                        "Player statistics %s additional source fields: %s", season, extras
-                    )
+                    logger.info("Player statistics %s additional source fields: %s", season, extras)
                 result = persist_records(
                     connection,
                     records,
@@ -97,5 +95,12 @@ def ingest_player_stats(engine, seasons, *, batch_size=1000):
             )
         raise
     return IngestionResult(
-        run_id, source_id, seasons, extracted, inserted, reused, observations, tuple(drift)
+        run_id,
+        source_id,
+        seasons,
+        extracted,
+        inserted,
+        reused,
+        observations,
+        tuple(additional_fields),
     )

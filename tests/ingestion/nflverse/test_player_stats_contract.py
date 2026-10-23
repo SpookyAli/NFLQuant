@@ -124,7 +124,7 @@ def test_numpy_scalars_and_aware_clock():
         adapt(now=NOW.replace(tzinfo=None))
 
 
-def test_snapshot_schema_drift_and_duplicate_anonymous():
+def test_snapshot_additional_fields_and_duplicate_anonymous():
     frame = pl.DataFrame([payload(player_id=None)])
     records, extras = c.adapt_snapshot(frame, season=2024, observed_at=NOW)
     assert len(records) == 1 and "extra_stat" in extras

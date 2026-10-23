@@ -19,8 +19,13 @@ have Null dtype); required integer columns must have integer dtype. No float,
 numeric-string, Boolean, truncation, or null-stat coercion is performed.
 Record validation enforces SQL SMALLINT/INTEGER bounds, positive week, partition
 agreement, nonblank identifiers, nonnegative counts, and signed yardage.
-Unknown additional columns are accepted, retained, hashed, and reported as drift
-in the result/CLI and a warning. A nonempty response is required; missing required
+Audited snapshots contain approximately 150 columns; the 13 required projections
+are not a complete source-schema baseline. All additional columns are accepted,
+retained, hashed, and reported neutrally in the result/CLI and at INFO level.
+No complete baseline is established, so additional fields are not classified as
+unexpected schema drift. Such classification would require an explicit baseline
+comparison. Required-field/type incompatibilities still fail validation.
+A nonempty response is required; missing required
 columns, invalid records, and duplicate `(game_id, player_id)` identities fail the
 whole request. NULL player IDs participate in duplicate detection and are preserved.
 
@@ -90,7 +95,7 @@ additional_source_fields per season. On success extracted = new + reused.
 meta.records_extracted counts fetched rows; meta.records_inserted counts **new RAW
 versions only**, not membership rows. Shared helpers set updated/rejected to zero;
 rejected records fail the request, never become skipped successes. Detailed reused,
-membership and drift counters are returned/printed, not new meta columns.
+membership counters and additional-field lists are returned/printed, not new meta columns.
 
 Observation clocks describe when NFLQuant retrieved each version, not game time or
 original source availability. Historical 2024 records fetched in 2026 do not prove
@@ -112,7 +117,7 @@ Alembic revision separately, then ingest 2024, 2025, 2026 individually and repea
 each identical request. Do not automatically apply migrations. Previous audit
 counts 18,983 / 19,422 / 6,488 are historical references, not assertions. Current
 2026 data may include more games; source corrections can change any season.
-Record extracted/new/reused/membership counts and source drift at each attempt.
+Record extracted/new/reused/membership counts and additional fields at each attempt.
 No live ingestion was performed while implementing this checkpoint.
 
 Use bound :run_id/:season/:source_id values in existing approved read-only SQL
@@ -168,7 +173,7 @@ logs, never historical kickoff. Verify no core/player-game publication occurred.
 ## Testing and remaining PP-03 work
 
 Default tests mock NFLverse and transaction/unique-insert boundaries; no live DB
-is required. They cover full-payload/hash validation, drift, grain errors, NULLs,
+is required. They cover full-payload/hash validation, additional fields, grain errors, NULLs,
 laterals, A → B → A, original clocks, membership conflicts, provenance, counters,
 rollback and CLI behavior. Fake uniqueness tests are not a claim of live concurrent
 PostgreSQL testing. No established disposable PostgreSQL test target was found;
