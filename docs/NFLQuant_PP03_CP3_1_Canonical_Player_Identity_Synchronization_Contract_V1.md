@@ -1,6 +1,7 @@
 # NFLQuant — PP-03 CP3.1: Canonical Player Identity Synchronization Contract V1
 
-**Status:** Design draft for review — not implemented.  
+**Status:** Approved design baseline — implemented in PP-03 CP3.2.
+Operational identity synchronization remains pending CP3.3 authorization.
 **Architecture:** L0 immutable `player_stats_weekly` snapshots → existing `core.player` / `core.player_external_id`; prerequisite for L1 canonical player-game publication.  
 **DB baseline:** Alembic `8ea40b1635c2` (PP-03 CP2 installed); **no migration proposed in CP3.1**.  
 **Contract identifier (proposed):** `player_identity_sync_v1`.
@@ -145,4 +146,15 @@ CP3 does not publish a `player_game_stats_version`, publication, member, issue o
 - **CP3.2:** Implement a general reusable read-only preflight and explicit-approval synchronization path using existing identity primitives. Produce a PR with tests and documentation. No operational execution during implementation.
 - **CP3.3:** After independent code review and user approval, run controlled synchronization, verify eight identities (or refreshed scope), audit prior mappings and idempotency; then proceed to CP4.
 
-**Unresolved decision for review:** The proposed default is *operator-approved GSIS-only creation when no reliable link to an existing player is discoverable*, acknowledging possible ESPN-only duplicates. A stricter alternative is to require independently verified external corroboration for every such GSIS and leave the eight identities unresolved until that evidence is available. The implementation must not silently choose a policy different from the approved contract.
+**Recorded architectural decision:**
+
+GSIS-only canonical identity creation is permitted when a valid,
+authoritative GSIS identifier has no trustworthy existing canonical
+mapping and no contradictory identity evidence.
+
+Each creation requires explicit per-GSIS operator approval,
+documented evidence, and acknowledgement of the residual risk
+of an unidentified ESPN-only duplicate.
+
+No automatic identity creation, player merging, or operational
+synchronization is authorized by this contract alone.
