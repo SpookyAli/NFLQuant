@@ -1,0 +1,217 @@
+"""Read-only pinned RAW/source context; no PlayerStore construction or identity writes."""
+
+from sqlalchemy import bindparam, text
+
+from nfl_quant.ingestion.nflverse.depth_chart_contract import adapt_depth_chart
+from nfl_quant.ingestion.nflverse.player_stats_contract import adapt_player_stats, aware
+
+RUN_SQL = text("""
+SELECT r.*, s.source_code FROM meta.ingestion_run r
+JOIN meta.source s ON s.source_id = r.source_id WHERE r.ingestion_run_id = :run_id
+""")
+ROWS_SQL = text("""
+SELECT r.*, o.ingestion_run_id AS observation_run_id, o.observed_at
+FROM raw.nflverse_player_stats_weekly_observation o
+JOIN raw.nflverse_player_stats_weekly r USING (raw_player_stats_id)
+WHERE o.ingestion_run_id = :run_id ORDER BY r.raw_player_stats_id
+""")
+MAPPINGS_SQL = text(
+    "SELECT namespace, external_id, player_id FROM core.player_external_id "
+    "ORDER BY namespace, external_id"
+)
+PLAYERS_SQL = text("SELECT player_id FROM core.player ORDER BY player_id")
+GAMES_SQL = text("""
+SELECT e.external_id, g.game_id, g.season, g.week, g.season_phase,
+       g.kickoff_at, g.home_team_id, g.away_team_id
+FROM core.game_external_id e JOIN core.game g ON g.game_id = e.game_id
+WHERE e.source_id = :source_id AND e.external_id IN :game_ids
+""").bindparams(bindparam("game_ids", expanding=True))
+TEAMS_SQL = text("""
+SELECT external_id, team_id, valid_from, valid_to FROM core.team_external_id
+WHERE source_id = :source_id ORDER BY external_id, team_id
+""")
+
+
+def depth_sql(era):
+    # Era is an internal constant; identifiers are not operator-supplied SQL.
+    return text(f"""
+    SELECT d.*, r.parameters AS run_parameters, r.finished_at AS run_finished_at,
+           '{era}' AS era
+    FROM raw.nflverse_depth_chart_{era} d
+    JOIN meta.ingestion_run r ON r.ingestion_run_id = d.ingestion_run_id
+    WHERE d.source_id = :source_id AND r.source_id = d.source_id
+      AND r.dataset_name = 'depth_charts' AND r.status = 'succeeded'
+      AND r.finished_at IS NOT NULL AND d.gsis_id IN :gsis_ids
+    ORDER BY d.raw_depth_chart_id
+    """).bindparams(bindparam("gsis_ids", expanding=True))
+
+
+DEPTH_SQL = (depth_sql("weekly"), depth_sql("snapshot"))
+
+
+def positive(value, name):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
+
+
+def selections_checked(selections):
+    if not isinstance(selections, (list, tuple)) or not selections:
+        raise ValueError("Explicit season/run selections are required")
+    result = []
+    for item in selections:
+        if set(item) != {"season", "ingestion_run_id"}:
+            raise ValueError("Selection requires exactly season and ingestion_run_id")
+        season = positive(item["season"], "season")
+        if not 1920 <= season <= 32767:
+            raise ValueError("Invalid season")
+        result.append(
+            dict(season=season, ingestion_run_id=positive(item["ingestion_run_id"], "run"))
+        )
+    if len({r["season"] for r in result}) != len(result):
+        raise ValueError("Select exactly one run per season")
+    return sorted(result, key=lambda r: (r["season"], r["ingestion_run_id"]))
+
+
+def run_seasons(parameters):
+    if not isinstance(parameters, dict) or not isinstance(parameters.get("seasons"), list):
+        raise ValueError("Ingestion parameters must contain seasons")
+    seasons = parameters["seasons"]
+    if not seasons or any(
+        isinstance(s, bool) or not isinstance(s, int) or not 1920 <= s <= 32767 for s in seasons
+    ):
+        raise ValueError("Invalid ingestion parameter seasons")
+    if len(set(seasons)) != len(seasons):
+        raise ValueError("Duplicate ingestion parameter seasons")
+    return seasons
+
+
+def load_inputs(connection, source_id, selections):
+    """Verify complete run membership, then select explicit season slices."""
+    positive(source_id, "source_id")
+    selections = selections_checked(selections)
+    runs, rows, loaded = [], [], {}
+    for selection in selections:
+        run_id, season = selection["ingestion_run_id"], selection["season"]
+        if run_id not in loaded:
+            run = connection.execute(RUN_SQL, dict(run_id=run_id)).mappings().one_or_none()
+            if (
+                run is None
+                or run["source_id"] != source_id
+                or run["source_code"] != "nflverse"
+                or run["dataset_name"] != "player_stats_weekly"
+                or run["status"] != "succeeded"
+            ):
+                raise ValueError("Selected run is not a successful compatible NFLverse snapshot")
+            finished, started = aware(run["finished_at"]), aware(run["started_at"])
+            if finished < started:
+                raise ValueError("Invalid source run clocks")
+            partitions = run_seasons(run["parameters"])
+            all_rows = connection.execute(ROWS_SQL, dict(run_id=run_id)).mappings().all()
+            if positive(run["records_extracted"], "records_extracted") != len(all_rows):
+                raise ValueError("Incomplete observation membership for successful run")
+            seen = set()
+            for row in all_rows:
+                if (
+                    row["source_id"] != source_id
+                    or row["observation_run_id"] != run_id
+                    or row["source_partition_season"] not in partitions
+                ):
+                    raise ValueError("Invalid source observation provenance")
+                aware(row["observed_at"])
+                rebuilt = adapt_player_stats(
+                    row["raw_payload"],
+                    source_partition_season=row["source_partition_season"],
+                    observed_at=row["first_observed_at"],
+                )
+                if any(row[key] != value for key, value in rebuilt.items()):
+                    raise ValueError("RAW payload/projection/hash integrity mismatch")
+                grain = (
+                    row["source_partition_season"],
+                    row["source_game_id"],
+                    row["source_player_id"],
+                )
+                if grain in seen:
+                    raise ValueError("Duplicate player/game identity in pinned snapshot")
+                seen.add(grain)
+            if {r["source_partition_season"] for r in all_rows} != set(partitions):
+                raise ValueError("Missing season observation slice")
+            loaded[run_id] = (partitions, all_rows)
+            runs.append(
+                {
+                    k: run[k]
+                    for k in (
+                        "ingestion_run_id",
+                        "source_id",
+                        "dataset_name",
+                        "status",
+                        "started_at",
+                        "finished_at",
+                        "records_extracted",
+                    )
+                }
+            )
+            # Only the existing season selection is relevant; never export arbitrary run settings.
+            runs[-1]["parameters"] = {"seasons": sorted(partitions)}
+        partitions, all_rows = loaded[run_id]
+        if season not in partitions:
+            raise ValueError("Selected season is absent from run parameters")
+        rows.extend(dict(r) for r in all_rows if r["source_partition_season"] == season)
+    mappings = [dict(r) for r in connection.execute(MAPPINGS_SQL).mappings().all()]
+    players = [r["player_id"] for r in connection.execute(PLAYERS_SQL).mappings().all()]
+    gsis_ids = sorted({r["source_player_id"] for r in rows if r["source_player_id"] is not None})
+    crosswalk = []
+    for statement in DEPTH_SQL:
+        for row in (
+            connection.execute(statement, dict(source_id=source_id, gsis_ids=gsis_ids))
+            .mappings()
+            .all()
+        ):
+            if row["source_partition_season"] not in run_seasons(row["run_parameters"]):
+                raise ValueError("Depth-chart source/run season mismatch")
+            aware(row["run_finished_at"])
+            rebuilt = adapt_depth_chart(
+                row["raw_payload"],
+                source_partition_season=row["source_partition_season"],
+                observed_at=row["observed_at"],
+            )
+            for key in ("source_record_hash", "gsis_id", "espn_id"):
+                if row[key] != rebuilt[key]:
+                    raise ValueError("Depth-chart crosswalk integrity mismatch")
+            crosswalk.append(
+                {
+                    k: row[k]
+                    for k in (
+                        "era",
+                        "raw_depth_chart_id",
+                        "source_partition_season",
+                        "source_record_hash",
+                        "ingestion_run_id",
+                        "gsis_id",
+                        "espn_id",
+                    )
+                }
+            )
+    games = [
+        dict(r)
+        for r in connection.execute(
+            GAMES_SQL,
+            dict(source_id=source_id, game_ids=sorted({r["source_game_id"] for r in rows})),
+        )
+        .mappings()
+        .all()
+    ]
+    teams = [
+        dict(r) for r in connection.execute(TEAMS_SQL, dict(source_id=source_id)).mappings().all()
+    ]
+    return dict(
+        source_id=source_id,
+        selections=selections,
+        runs=runs,
+        rows=rows,
+        mappings=mappings,
+        players=players,
+        crosswalk=crosswalk,
+        games=games,
+        teams=teams,
+    )
