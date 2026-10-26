@@ -1,9 +1,15 @@
 """Read-only pinned RAW/source context; no PlayerStore construction or identity writes."""
 
+from math import copysign
+
 from sqlalchemy import bindparam, text
 
 from nfl_quant.ingestion.nflverse.depth_chart_contract import adapt_depth_chart
-from nfl_quant.ingestion.nflverse.player_stats_contract import adapt_player_stats, aware
+from nfl_quant.ingestion.nflverse.player_stats_contract import (
+    adapt_player_stats,
+    aware,
+    semantic_hash,
+)
 
 RUN_SQL = text("""
 SELECT r.*, s.source_code FROM meta.ingestion_run r
@@ -87,11 +93,37 @@ def run_seasons(parameters):
     return seasons
 
 
+def verify_player_stats_raw(row):
+    """Verify projections/hash; return whether known JSONB signed-zero loss was used.
+
+    Compatibility proves semantic hash equivalence, not original physical JSON bytes.
+    Neither the recovered payload nor the stored hash is changed.
+    """
+    rebuilt = adapt_player_stats(
+        row["raw_payload"],
+        source_partition_season=row["source_partition_season"],
+        observed_at=row["first_observed_at"],
+    )
+    error = "RAW payload/projection/hash integrity mismatch"
+    if any(row[key] != value for key, value in rebuilt.items() if key != "source_record_hash"):
+        raise ValueError(error)
+    if rebuilt["source_record_hash"] == row["source_record_hash"]:
+        return False
+    payload = row["raw_payload"]
+    racr = payload.get("racr")
+    if type(racr) is float and racr == 0.0 and copysign(1.0, racr) == 1.0:
+        restored = dict(payload, racr=-0.0)
+        if semantic_hash(restored, row["source_partition_season"]) == row["source_record_hash"]:
+            return True
+    raise ValueError(error)
+
+
 def load_inputs(connection, source_id, selections):
     """Verify complete run membership, then select explicit season slices."""
     positive(source_id, "source_id")
     selections = selections_checked(selections)
     runs, rows, loaded = [], [], {}
+    compatible_ids = set()
     for selection in selections:
         run_id, season = selection["ingestion_run_id"], selection["season"]
         if run_id not in loaded:
@@ -120,13 +152,8 @@ def load_inputs(connection, source_id, selections):
                 ):
                     raise ValueError("Invalid source observation provenance")
                 aware(row["observed_at"])
-                rebuilt = adapt_player_stats(
-                    row["raw_payload"],
-                    source_partition_season=row["source_partition_season"],
-                    observed_at=row["first_observed_at"],
-                )
-                if any(row[key] != value for key, value in rebuilt.items()):
-                    raise ValueError("RAW payload/projection/hash integrity mismatch")
+                if verify_player_stats_raw(row):
+                    compatible_ids.add(row["raw_player_stats_id"])
                 grain = (
                     row["source_partition_season"],
                     row["source_game_id"],
@@ -234,4 +261,7 @@ def load_inputs(connection, source_id, selections):
         crosswalk=crosswalk,
         games=games,
         teams=teams,
+        signed_zero_compatibility_rows=sum(
+            r["raw_player_stats_id"] in compatible_ids for r in rows
+        ),
     )
