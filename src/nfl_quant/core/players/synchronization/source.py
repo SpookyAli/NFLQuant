@@ -41,9 +41,10 @@ def depth_sql(era):
     JOIN meta.ingestion_run r ON r.ingestion_run_id = d.ingestion_run_id
     WHERE d.source_id = :source_id AND r.source_id = d.source_id
       AND r.dataset_name = 'depth_charts' AND r.status = 'succeeded'
-      AND r.finished_at IS NOT NULL AND d.gsis_id IN :gsis_ids
+      AND r.finished_at IS NOT NULL
+      AND (d.gsis_id IN :gsis_ids OR d.espn_id IN :espn_ids)
     ORDER BY d.raw_depth_chart_id
-    """).bindparams(bindparam("gsis_ids", expanding=True))
+    """).bindparams(bindparam("gsis_ids", expanding=True), bindparam("espn_ids", expanding=True))
 
 
 DEPTH_SQL = (depth_sql("weekly"), depth_sql("snapshot"))
@@ -160,38 +161,57 @@ def load_inputs(connection, source_id, selections):
     mappings = [dict(r) for r in connection.execute(MAPPINGS_SQL).mappings().all()]
     players = [r["player_id"] for r in connection.execute(PLAYERS_SQL).mappings().all()]
     gsis_ids = sorted({r["source_player_id"] for r in rows if r["source_player_id"] is not None})
-    crosswalk = []
+    # Discover candidate ESPN IDs, then include every trusted reverse relationship,
+    # even when its GSIS does not occur in the selected player-stat snapshots.
+    direct = []
+    for statement in DEPTH_SQL:
+        direct.extend(
+            connection.execute(statement, dict(source_id=source_id, gsis_ids=gsis_ids, espn_ids=[]))
+            .mappings()
+            .all()
+        )
+    espn_ids = sorted({r["espn_id"] for r in direct if r["espn_id"] is not None})
+    evidence = {(r["era"], r["raw_depth_chart_id"]): r for r in direct}
     for statement in DEPTH_SQL:
         for row in (
-            connection.execute(statement, dict(source_id=source_id, gsis_ids=gsis_ids))
+            connection.execute(
+                statement, dict(source_id=source_id, gsis_ids=gsis_ids, espn_ids=espn_ids)
+            )
             .mappings()
             .all()
         ):
-            if row["source_partition_season"] not in run_seasons(row["run_parameters"]):
-                raise ValueError("Depth-chart source/run season mismatch")
-            aware(row["run_finished_at"])
-            rebuilt = adapt_depth_chart(
-                row["raw_payload"],
-                source_partition_season=row["source_partition_season"],
-                observed_at=row["observed_at"],
-            )
-            for key in ("source_record_hash", "gsis_id", "espn_id"):
-                if row[key] != rebuilt[key]:
-                    raise ValueError("Depth-chart crosswalk integrity mismatch")
-            crosswalk.append(
-                {
-                    k: row[k]
-                    for k in (
-                        "era",
-                        "raw_depth_chart_id",
-                        "source_partition_season",
-                        "source_record_hash",
-                        "ingestion_run_id",
-                        "gsis_id",
-                        "espn_id",
-                    )
-                }
-            )
+            key = (row["era"], row["raw_depth_chart_id"])
+            if key in evidence and dict(evidence[key]) != dict(row):
+                raise ValueError("Depth-chart evidence changed during discovery")
+            evidence[key] = row
+    crosswalk = []
+    for key in sorted(evidence):
+        row = evidence[key]
+        if row["source_partition_season"] not in run_seasons(row["run_parameters"]):
+            raise ValueError("Depth-chart source/run season mismatch")
+        aware(row["run_finished_at"])
+        rebuilt = adapt_depth_chart(
+            row["raw_payload"],
+            source_partition_season=row["source_partition_season"],
+            observed_at=row["observed_at"],
+        )
+        for key in ("source_record_hash", "gsis_id", "espn_id"):
+            if row[key] != rebuilt[key]:
+                raise ValueError("Depth-chart crosswalk integrity mismatch")
+        crosswalk.append(
+            {
+                k: row[k]
+                for k in (
+                    "era",
+                    "raw_depth_chart_id",
+                    "source_partition_season",
+                    "source_record_hash",
+                    "ingestion_run_id",
+                    "gsis_id",
+                    "espn_id",
+                )
+            }
+        )
     games = [
         dict(r)
         for r in connection.execute(

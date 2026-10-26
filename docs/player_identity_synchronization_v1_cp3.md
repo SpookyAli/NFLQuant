@@ -49,6 +49,16 @@ versions are considered; contradictory canonical owners block, rather than picki
 the newest/convenient crosswalk. No additional crosswalk provider is implemented.
 Absent crosswalks do not establish that an ESPN-only duplicate does not exist.
 
+Crosswalk consistency is checked in both directions regardless of canonical
+mapping availability. Multiple GSIS IDs sharing one ESPN ID, or one GSIS linked
+to multiple ESPN IDs, produce blocked identity_conflict candidates with explicit
+crosswalk_conflicts and source provenance. Discovery includes trusted reverse
+evidence from GSIS IDs outside the selected player-stat snapshots when they share
+a candidate's ESPN identifier, across both depth-chart eras. Repeated consistent
+observations of the same pair remain valid. ATTACH_EXISTING also blocks when the
+proposed canonical target already owns a different GSIS alias. Identifier
+exceptions require separate review; there is no automatic exception policy.
+
 | State | Proposed action |
 | --- | --- |
 | already_mapped | NO_OP; preserve exact existing player_id |
@@ -78,6 +88,9 @@ proposed actions. Arbitrary ingestion parameters and connection secrets are not
 exported; only parameter seasons enter the plan.
 
 `snapshot_fingerprint` hashes pinned source/crosswalk/game/team evidence.
+This includes relevant reverse-crosswalk records; candidates expose these as
+reverse_crosswalk evidence. Changes to this evidence invalidate pending approvals
+even when the additional GSIS is outside the selected candidate set.
 `plan_fingerprint` uses existing canonical JSON/source SHA-256 conventions over
 the semantic plan excluding created_at and itself. Meaningful source provenance
 clocks remain evidence; incidental plan creation time and local paths are not
@@ -208,6 +221,13 @@ counts and game/team diagnostics; do not call a still-unmapped scope complete.
 Success/preflight-with-findings returns 0; invalid approval/stale state/DB failure
 returns 1, argument errors 2. Error output omits connection strings. Missing output
 files after an apply are investigated via existing audit before retry.
+
+With --output, the full JSON is saved only to the specified path and stdout gives
+a concise summary: path, plan fingerprint, selected snapshots, source/anonymous/
+candidate/blocked counts, and transaction outcome. Without --output, stdout
+remains machine-readable full JSON. A failed local report write returns 1, marks
+the output as not saved, and reports the already completed database outcome
+without implying rollback or exposing exception details.
 
 ## Temporal limitations and downstream work
 

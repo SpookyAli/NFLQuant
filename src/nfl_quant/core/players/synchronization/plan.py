@@ -93,23 +93,60 @@ def build_plan(inputs, candidate_ids=None):
     crosswalk = ordered(inputs["crosswalk"])
     mappings = inputs["mappings"]
     players = set(inputs["players"])
-    evidence_by_gsis, owners_by_id = {}, {}
+    evidence_by_gsis, evidence_by_espn, owners_by_id, aliases_by_player = {}, {}, {}, {}
     for evidence in crosswalk:
         evidence_by_gsis.setdefault(evidence["gsis_id"], []).append(evidence)
+        if evidence["espn_id"] is not None:
+            evidence_by_espn.setdefault(evidence["espn_id"], []).append(evidence)
     for mapping in mappings:
         owners_by_id.setdefault((mapping["namespace"], mapping["external_id"]), set()).add(
             mapping["player_id"]
         )
+        aliases_by_player.setdefault(mapping["player_id"], []).append(mapping)
     candidates = []
     relevant_ids, relevant_players = set(), set()
     mapped_rows = unmapped_rows = 0
     for gid, appearances in sorted(groups.items()):
         evidence = evidence_by_gsis.get(gid, [])
         espn = sorted({r["espn_id"] for r in evidence if r["espn_id"] is not None})
+        reverse = ordered([r for e in espn for r in evidence_by_espn[e]])
+        crosswalk_conflicts = []
+        if len(espn) > 1:
+            crosswalk_conflicts.append(
+                dict(code="GSIS_HAS_MULTIPLE_ESPN", gsis_id=gid, espn_ids=espn)
+            )
+        for e in espn:
+            related_gsis = sorted(
+                {r["gsis_id"] for r in evidence_by_espn[e] if r["gsis_id"] is not None}
+            )
+            if len(related_gsis) > 1:
+                crosswalk_conflicts.append(
+                    dict(code="ESPN_HAS_MULTIPLE_GSIS", espn_id=e, gsis_ids=related_gsis)
+                )
         keys = {("gsis", gid)} | {("espn", e) for e in espn}
         owners = set().union(*(owners_by_id.get(key, set()) for key in keys))
         direct = owners_by_id.get(("gsis", gid), set())
+        if not direct and len(owners) == 1:
+            target = next(iter(owners))
+            other_gsis = sorted(
+                {
+                    r["external_id"]
+                    for r in aliases_by_player.get(target, [])
+                    if r["namespace"] == "gsis" and r["external_id"] != gid
+                }
+            )
+            if other_gsis:
+                crosswalk_conflicts.append(
+                    dict(
+                        code="CANONICAL_TARGET_HAS_OTHER_GSIS",
+                        player_id=target,
+                        gsis_ids=other_gsis,
+                    )
+                )
         relevant_ids.update(keys)
+        reverse_ids = {("gsis", r["gsis_id"]) for r in reverse if r["gsis_id"] is not None}
+        relevant_ids.update(reverse_ids)
+        relevant_players.update(set().union(*(owners_by_id.get(key, set()) for key in reverse_ids)))
         relevant_players.update(owners)
         if direct:
             mapped_rows += len(appearances)
@@ -118,7 +155,7 @@ def build_plan(inputs, candidate_ids=None):
         player_id, uncertainty = None, []
         if not GSIS.fullmatch(gid):
             state, action = "invalid_gsis", "BLOCK"
-        elif len(owners) > 1 or not owners <= players:
+        elif crosswalk_conflicts or len(owners) > 1 or not owners <= players:
             state, action = "identity_conflict", "BLOCK"
         elif any(not re.fullmatch(r"[0-9]+", e) or int(e) <= 0 for e in espn):
             state, action = "insufficient_evidence", "BLOCK"
@@ -144,6 +181,8 @@ def build_plan(inputs, candidate_ids=None):
                 games=sorted({r["source_game_id"] for r in appearances}),
                 rows=ordered(appearances),
                 crosswalk=evidence,
+                reverse_crosswalk=reverse,
+                crosswalk_conflicts=crosswalk_conflicts,
                 espn_ids=espn,
                 uncertainties=uncertainty,
                 decision="pending",

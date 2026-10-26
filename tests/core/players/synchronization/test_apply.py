@@ -41,6 +41,20 @@ def test_attach_existing_only(engine):
     assert repeat["new_gsis_links"] == repeat["new_canonical_players"] == 0
 
 
+def test_new_reverse_evidence_invalidates_pending_approval(engine):
+    engine.inputs["crosswalk"] = [crosswalk()]
+    plan = plan_for(engine)
+    approval = approval_for(plan)
+    engine.inputs["crosswalk"].append(crosswalk(B, index=2))
+    refreshed = plan_for(engine)
+    assert refreshed["snapshot_fingerprint"] != plan["snapshot_fingerprint"]
+    assert refreshed["plan_fingerprint"] != plan["plan_fingerprint"]
+    saved = copy.deepcopy(engine.inputs)
+    with pytest.raises(ValueError):
+        service.apply_plan(engine, plan, approval)
+    assert engine.inputs == saved and not engine.audits
+
+
 def test_existing_mapping_noop_has_no_metadata_writes(engine):
     engine.inputs["players"] = [7]
     engine.inputs["mappings"] = [dict(namespace="gsis", external_id=A, player_id=7)]

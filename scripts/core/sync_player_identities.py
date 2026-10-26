@@ -48,6 +48,32 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
 
 
+def print_summary(result, output, saved=True):
+    applying = "transaction_committed" in result
+    counts = result["reconciliation"] if applying else result["counts"]
+    print("PLAYER IDENTITY SYNCHRONIZATION")
+    print(f"Output {'saved' if saved else 'NOT saved'}: {output}")
+    print(f"Plan fingerprint: {result['plan_fingerprint']}")
+    for scope in result["selections"]:
+        print(f"Snapshot: season {scope['season']} / run {scope['ingestion_run_id']}")
+    print(f"Source rows: {counts['source_rows']}")
+    print(f"Anonymous rows: {counts['anonymous_rows']}")
+    print(f"Candidates: {len(result['outcomes']) if applying else len(result['candidates'])}")
+    blocked = (
+        result["blocked"]
+        if applying
+        else sum(c["proposed_action"] == "BLOCK" for c in result["candidates"])
+    )
+    print(f"Blocked candidates: {blocked}")
+    if applying:
+        print(f"Transaction committed: {result['transaction_committed']}")
+        print(f"New canonical players: {result['new_canonical_players']}")
+        print(f"New GSIS links: {result['new_gsis_links']}")
+    else:
+        print(f"Integrity diagnostics: {len(result['diagnostics'])}")
+        print("Transaction outcome: read-only preflight; no identity writes")
+
+
 def main():
     args = parse_args()
     engine = None
@@ -82,17 +108,20 @@ def main():
         if engine is not None:
             engine.dispose()
     rendered = json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n"
-    print(rendered)
     if args.output:
         try:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(rendered, encoding="utf-8")
         except OSError:
+            print_summary(result, args.output, saved=False)
             print(
                 "Local report write failed; database outcome above is unchanged. "
                 "Do not infer rollback."
             )
             return 1
+        print_summary(result, args.output)
+    else:
+        print(rendered, end="")
     return 0
 
 

@@ -34,6 +34,82 @@ def test_default_export_and_explicit_apply(engine, monkeypatch, tmp_path):
     assert module.main() == 0 and len(engine.inputs["players"]) == 1
 
 
+def test_output_saves_complete_json_and_prints_summary(engine, monkeypatch, tmp_path, capsys):
+    module = cli()
+    output = tmp_path / "plan.json"
+    monkeypatch.setattr(
+        sys, "argv", ["sync", "--source-id", "1", "--selection", "2024:53", "--output", str(output)]
+    )
+    monkeypatch.setattr(module, "build_engine", lambda: engine)
+    assert module.main() == 0
+    document = json.loads(output.read_text())
+    assert document["snapshot"]["rows"] and document["candidates"][0]["rows"]
+    stdout = capsys.readouterr().out
+    for expected in (
+        str(output),
+        document["plan_fingerprint"],
+        "season 2024 / run 53",
+        "Source rows: 1",
+        "Anonymous rows: 0",
+        "Candidates: 1",
+        "Blocked candidates: 0",
+        "read-only preflight",
+    ):
+        assert expected in stdout
+    assert '"snapshot"' not in stdout and '"raw_player_stats_id"' not in stdout
+
+
+def test_no_output_retains_json_stdout(engine, monkeypatch, capsys):
+    module = cli()
+    monkeypatch.setattr(sys, "argv", ["sync", "--source-id", "1", "--selection", "2024:53"])
+    monkeypatch.setattr(module, "build_engine", lambda: engine)
+    assert module.main() == 0
+    assert json.loads(capsys.readouterr().out)["snapshot"]["rows"]
+
+
+def test_report_write_failure_does_not_claim_database_rollback(
+    engine, monkeypatch, tmp_path, capsys
+):
+    from .conftest import plan_for
+
+    module = cli()
+    plan = plan_for(engine)
+    plan_path, approval_path = tmp_path / "plan.json", tmp_path / "approval.json"
+    plan_path.write_text(json.dumps(plan))
+    approval_path.write_text(json.dumps(approval_for(plan)))
+    output = tmp_path / "report.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "sync",
+            "--source-id",
+            "1",
+            "--selection",
+            "2024:53",
+            "--apply",
+            "--plan",
+            str(plan_path),
+            "--approval",
+            str(approval_path),
+            "--output",
+            str(output),
+        ],
+    )
+    monkeypatch.setattr(module, "build_engine", lambda: engine)
+
+    def fail_write(*args, **kwargs):
+        raise OSError("SECRET filesystem details")
+
+    monkeypatch.setattr(Path, "write_text", fail_write)
+    assert module.main() == 1
+    assert len(engine.inputs["players"]) == 1 and engine.audits
+    stdout = capsys.readouterr().out
+    assert "Transaction committed: True" in stdout
+    assert "Output NOT saved:" in stdout and "Do not infer rollback" in stdout
+    assert "Output saved:" not in stdout and "SECRET" not in stdout
+
+
 @pytest.mark.parametrize(
     "extra", [["--apply"], ["--approval", "a"], ["--plan", "p"], ["--selection", "bad"]]
 )

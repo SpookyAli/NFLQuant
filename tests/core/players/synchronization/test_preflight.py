@@ -91,6 +91,87 @@ def test_trusted_crosswalk_attach_without_name_match(engine):
     assert candidate["state"] == "link_existing_verified" and candidate["player_id"] == 7
 
 
+@pytest.mark.parametrize("mapped", [False, True])
+def test_shared_espn_blocks_both_gsis(engine, mapped):
+    engine.inputs = data([raw(A, 1), raw(B, 2)])
+    engine.inputs["crosswalk"] = [crosswalk(A), crosswalk(B, index=2)]
+    if mapped:
+        engine.inputs["players"] = [7]
+        engine.inputs["mappings"] = [dict(namespace="espn", external_id="123", player_id=7)]
+    result = plan_for(engine)
+    for candidate in result["candidates"]:
+        assert candidate["proposed_action"] == "BLOCK"
+        assert candidate["crosswalk_conflicts"] == [
+            dict(code="ESPN_HAS_MULTIPLE_GSIS", espn_id="123", gsis_ids=[A, B])
+        ]
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+def test_multiple_espn_blocks_even_with_only_one_mapped(engine, mapped):
+    engine.inputs["crosswalk"] = [crosswalk(), crosswalk(espn="456", index=2)]
+    if mapped:
+        engine.inputs["players"] = [7]
+        engine.inputs["mappings"] = [dict(namespace="espn", external_id="123", player_id=7)]
+    candidate = plan_for(engine)["candidates"][0]
+    assert candidate["proposed_action"] == "BLOCK"
+    assert candidate["crosswalk_conflicts"] == [
+        dict(code="GSIS_HAS_MULTIPLE_ESPN", gsis_id=A, espn_ids=["123", "456"])
+    ]
+
+
+def test_attach_target_with_other_gsis_is_blocked(engine):
+    engine.inputs["crosswalk"] = [crosswalk()]
+    engine.inputs["players"] = [7]
+    engine.inputs["mappings"] = [
+        dict(namespace="espn", external_id="123", player_id=7),
+        dict(namespace="gsis", external_id=B, player_id=7),
+    ]
+    candidate = plan_for(engine)["candidates"][0]
+    assert candidate["proposed_action"] == "BLOCK"
+    assert candidate["crosswalk_conflicts"] == [
+        dict(code="CANONICAL_TARGET_HAS_OTHER_GSIS", player_id=7, gsis_ids=[B])
+    ]
+
+
+def test_reverse_crosswalk_outside_snapshot_is_pinned(engine):
+    from nfl_quant.ingestion.nflverse.depth_chart_contract import SNAPSHOT_FIELDS, adapt_depth_chart
+
+    from .conftest import NOW
+
+    payload = dict.fromkeys(SNAPSHOT_FIELDS, None)
+    payload.update(team="A", gsis_id=B, espn_id="123", dt=NOW.isoformat())
+    reverse = dict(
+        adapt_depth_chart(payload, source_partition_season=2025, observed_at=NOW),
+        raw_depth_chart_id=8,
+        ingestion_run_id=15,
+        era="snapshot",
+        source_id=1,
+        run_parameters={"seasons": [2025]},
+        run_finished_at=NOW,
+    )
+    engine.inputs["crosswalk"] = [crosswalk(), reverse]
+    result = plan_for(engine)
+    assert [c["gsis_id"] for c in result["candidates"]] == [A]
+    candidate = result["candidates"][0]
+    assert candidate["proposed_action"] == "BLOCK"
+    assert {r["gsis_id"] for r in candidate["reverse_crosswalk"]} == {A, B}
+    assert len(result["snapshot"]["crosswalk"]) == 2
+    engine.inputs["crosswalk"].reverse()
+    assert plan_for(engine)["plan_fingerprint"] == result["plan_fingerprint"]
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+def test_consistent_repeated_crosswalk_is_valid(engine, mapped):
+    engine.inputs["crosswalk"] = [crosswalk(), crosswalk(index=2)]
+    if mapped:
+        engine.inputs["players"] = [7]
+        engine.inputs["mappings"] = [dict(namespace="espn", external_id="123", player_id=7)]
+    candidate = plan_for(engine)["candidates"][0]
+    assert candidate["proposed_action"] == ("ATTACH_EXISTING" if mapped else "CREATE_GSIS_ONLY")
+    assert not candidate["crosswalk_conflicts"]
+    assert len(candidate["crosswalk"]) == 2
+
+
 def test_modern_crosswalk_and_scope_counts(engine):
     from nfl_quant.ingestion.nflverse.depth_chart_contract import SNAPSHOT_FIELDS, adapt_depth_chart
 

@@ -191,7 +191,8 @@ class Engine:
                 [
                     r
                     for r in self.inputs["crosswalk"]
-                    if r["era"] == era and r["gsis_id"] in params["gsis_ids"]
+                    if r["era"] == era
+                    and (r["gsis_id"] in params["gsis_ids"] or r["espn_id"] in params["espn_ids"])
                 ]
             )
         if statement is service.AUDIT_SQL:
