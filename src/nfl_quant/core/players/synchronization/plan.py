@@ -252,6 +252,7 @@ def build_plan(inputs, candidate_ids=None):
             anonymous=ordered(anonymous),
             diagnostics=ordered(diagnostics),
             counts=dict(
+                signed_zero_compatibility_rows=inputs.get("signed_zero_compatibility_rows", 0),
                 source_rows=len(refs),
                 identified_rows=len(refs) - len(anonymous),
                 anonymous_rows=len(anonymous),

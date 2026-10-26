@@ -26,6 +26,31 @@ player/game grain before the requested season slice is used. This validates stor
 snapshot consistency, not independent completeness of the upstream NFLverse feed.
 No latest-run fallback exists.
 
+### RAW signed-zero compatibility (PP-03 CP3.2.1)
+
+The supplied read-only audit of pinned runs 53/54/57 (2024/2025/2026, source 1)
+reported 132 signed-zero discrepancies among 45,782 records, all involving racr,
+with no unresolved hash or projection mismatches. These are observed counts,
+not hard-coded acceptance thresholds. Operational preflight has not been rerun
+as part of this implementation.
+
+Verification first reconstructs every projection using adapt_player_stats and
+requires all fields other than source_record_hash to match under the existing
+contract. Exact hashes pass normally. Only on hash mismatch, a present racr
+whose recovered value is floating-point positive zero permits a temporary copy
+with exactly that field replaced by -0.0. The historical semantic hash of that
+copy must exactly equal the original stored hash; otherwise verification fails.
+Integer zero, missing racr, unrelated hash discrepancies and projection changes
+do not qualify. Neither the payload dictionary nor the stored hash is mutated.
+
+This establishes equivalence under the known signed-zero representation loss;
+it does not recover original physical JSON bytes. Ingestion adapters and global
+hash definitions remain unchanged. Future ingestion normalization requires a
+separately versioned contract decision. Preflight JSON counts expose
+signed_zero_compatibility_rows for selected rows, separately from integrity
+failures, which remain blocking. Original stored hashes remain in fingerprinted
+source evidence; the count is deterministic and introduces no clocks.
+
 The preflight also reports unresolved game/team/period integrity diagnostics.
 Exact external game IDs resolve through core.game_external_id; team IDs resolve
 through core.team_external_id with validity checked at the canonical kickoff's
