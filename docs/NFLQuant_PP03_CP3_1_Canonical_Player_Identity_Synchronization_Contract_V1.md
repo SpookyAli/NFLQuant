@@ -74,6 +74,26 @@ A repeated name across players or a changed spelling is **not** reliable linkage
 
 **Decision for GSIS-only candidates:** An NFLverse GSIS identifier is strong primary source evidence to define a *new GSIS-linked canonical player*, but it cannot mathematically exclude a previously-created ESPN-only duplicate when no crosswalk exists. Therefore creation is an **explicit per-GSIS operator-approved decision**, with documented evidence, checks for known contradictory mappings, and acknowledgement of residual duplicate risk. It is never automatic on discovery. Unapproved candidates stay pending and block full canonical publication. The eight audited GSIS IDs are **not implicitly approved** by this contract.
 
+### Cross-namespace ambiguity protection
+
+The synchronization workflow must block automatic identity
+resolution when:
+
+- One GSIS identifier is associated with multiple ESPN identifiers.
+- One ESPN identifier is associated with multiple GSIS identifiers.
+- A proposed canonical attachment target already owns another
+  GSIS identifier.
+
+Relevant reverse crosswalk evidence outside the selected
+player-stat snapshots must also be considered.
+
+Contradictory evidence must be included in deterministic
+plan fingerprints and requires separate review.
+
+No conflicting cross-namespace relationship may be resolved
+through name similarity, arbitrary source precedence,
+automatic canonical-player merging, or silent reassignment.
+
 ## 6. Deterministic preflight and approval plan
 
 **Default operation is READ ONLY.** Output a stable human-readable report and optionally a machine-readable plan. The plan includes:
