@@ -2,7 +2,7 @@
 
 from math import copysign
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import String, bindparam, text
 
 from nfl_quant.ingestion.nflverse.depth_chart_contract import adapt_depth_chart
 from nfl_quant.ingestion.nflverse.player_stats_contract import (
@@ -50,7 +50,10 @@ def depth_sql(era):
       AND r.finished_at IS NOT NULL
       AND (d.gsis_id IN :gsis_ids OR d.espn_id IN :espn_ids)
     ORDER BY d.raw_depth_chart_id
-    """).bindparams(bindparam("gsis_ids", expanding=True), bindparam("espn_ids", expanding=True))
+    """).bindparams(
+        bindparam("gsis_ids", type_=String(), expanding=True),
+        bindparam("espn_ids", type_=String(), expanding=True),
+    )
 
 
 DEPTH_SQL = (depth_sql("weekly"), depth_sql("snapshot"))
