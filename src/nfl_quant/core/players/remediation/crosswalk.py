@@ -58,7 +58,7 @@ def investigate(connection, source_id, seeds):
     )
 
 
-def connected(scope, seed, extra_pairs=()):
+def connected(scope, seed, extra_pairs=(), identifier_groups=()):
     """Return candidate-local closure; report inventories remain globally deduplicated."""
     ids = {"gsis": {seed}, "espn": set()}
     selected_aliases, selected_records = [], []
@@ -74,6 +74,12 @@ def connected(scope, seed, extra_pairs=()):
         for row in selected_aliases:
             if row["namespace"] in ids:
                 ids[row["namespace"]].add(row["external_id"])
+        # A distinct-person record can connect two investigated GSIS identifiers
+        # without asserting any ESPN pair or same-person alias relationship.
+        for group in identifier_groups:
+            if any(ids[k] & group[k] for k in ids):
+                for k in ids:
+                    ids[k].update(group[k])
         for gsis, espn in [(r["gsis_id"], r["espn_id"]) for r in scope["records"]] + list(
             extra_pairs
         ):

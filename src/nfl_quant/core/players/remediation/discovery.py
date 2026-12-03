@@ -12,7 +12,7 @@ from .classification import classify
 from .contracts import DISCOVERY, RESOLVER, DiscoveryError, digest, ordered, require
 from .crosswalk import connected, investigate
 from .dependencies import discover_dependencies, raw_references
-from .evidence import load_evidence
+from .evidence import load_evidence, record_identifiers, relevant_identity_records
 
 
 def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest):
@@ -24,19 +24,20 @@ def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest)
     candidates = sorted(candidate_ids)
     evidence = load_evidence(evidence_manifest)
     seeds = dict(gsis=set(candidates), espn=set())
+    claim_groups = []
     for claim in evidence["manifest"]["claims"]:
-        for namespace, ids in claim["applicable_identifiers"].items():
-            seeds[namespace].update(ids)
-        # Every cited exact pair is investigated, including contradictory projections.
+        group = {k: set(v) for k, v in claim["applicable_identifiers"].items()}
         for ref in claim["evidence_refs"]:
-            for namespace in seeds:
-                value = ref["selected_fields"].get(namespace + "_id")
-                if isinstance(value, str):
-                    seeds[namespace].add(value)
-            for field in ("historical_gsis_id", "pending_gsis_id", "corrected_gsis_id"):
-                value = ref["selected_fields"].get(field)
-                if isinstance(value, str):
-                    seeds["gsis"].add(value)
+            actual = evidence["identity_records"][
+                evidence["records"][digest(ref)]["record_identity"]
+            ]
+            for namespace, ids in record_identifiers(actual).items():
+                group[namespace].update(ids)
+        claim_groups.append(group)
+        for namespace, ids in group.items():
+            seeds[namespace].update(ids)
+    # System-derived fields, never caller-selected projections, seed the investigation.
+    external_records, seeds = relevant_identity_records(evidence, seeds)
     with engine.connect() as connection:
         connection = connection.execution_options(isolation_level="REPEATABLE READ")
         with connection.begin():
@@ -57,7 +58,19 @@ def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest)
                 sync = build_plan(inputs, candidates)
             except ValueError as exc:
                 raise DiscoveryError("SOURCE_INTEGRITY_FAILURE") from exc
-            scope = investigate(connection, source_id, seeds)
+            # Canonical/depth evidence can expose new external reverse matches. Expand
+            # the combined scope until both sources reach a fixed point.
+            for _ in range(32):
+                scope = investigate(connection, source_id, seeds)
+                external_records, expanded = relevant_identity_records(
+                    evidence, scope["identifiers"]
+                )
+                if all(set(scope["identifiers"][k]) == expanded[k] for k in expanded):
+                    break
+                seeds = expanded
+            else:
+                scope["complete"] = False
+                scope["diagnostics"].append("CROSSWALK_SCOPE_INCOMPLETE")
             dependencies = discover_dependencies(
                 connection, scope, evidence["manifest"]["dependency_review"]
             )
@@ -69,19 +82,31 @@ def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest)
         set(dependencies["unresolved_dependency_surfaces"])
     )
     global_codes = list(scope["diagnostics"])
+    if any(c["coverage_status"] != "COMPLETE" for c in evidence["coverage"]):
+        global_codes.append("EVIDENCE_SCOPE_INCOMPLETE")
     if sync["diagnostics"]:
         global_codes.append("SOURCE_INTEGRITY_FAILURE")
     inventory = {digest(r): r for r in scope["records"]}
     findings = []
+    # Graph links express investigation scope, not a conclusion that all identifiers
+    # in a correction are aliases of the same person.
     extra_pairs = [
         (g, e)
-        for c in evidence["manifest"]["claims"]
-        for g in c["applicable_identifiers"]["gsis"]
-        for e in c["applicable_identifiers"]["espn"]
+        for row in external_records.values()
+        for g in record_identifiers(row)["gsis"]
+        for e in record_identifiers(row)["espn"]
     ]
     for candidate in sync["candidates"]:
         gsis = candidate["gsis_id"]
-        local = connected(scope, gsis, extra_pairs)
+        local = connected(
+            scope,
+            gsis,
+            extra_pairs,
+            identifier_groups=[record_identifiers(r) for r in external_records.values()]
+            + claim_groups,
+            # Citing a contradictory record makes it relevant to investigation;
+            # it does not validate the claim or assert same-person ownership.
+        )
         related_claims = [
             c
             for c in evidence["manifest"]["claims"]
@@ -92,6 +117,7 @@ def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest)
             evidence, manifest=dict(evidence["manifest"], claims=related_claims)
         )
         result = classify(gsis, local, candidate_evidence, dependencies, global_codes)
+        local_external_records, _ = relevant_identity_records(evidence, local["identifiers"])
         local_players = {r["player_id"] for r in local["aliases"]}
         local_aliases = {r["player_external_id"] for r in local["aliases"]}
         findings.append(
@@ -120,6 +146,7 @@ def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest)
                 external_evidence_refs=sorted(
                     {digest(r) for c in related_claims for r in c["evidence_refs"]}
                 ),
+                external_identity_record_refs=sorted(local_external_records),
                 dependency_results=dict(
                     relational_refs=sorted(
                         r["dependency_id"]
@@ -171,6 +198,7 @@ def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest)
                 **dependencies,
                 raw_identifier_surfaces=raw,
                 crosswalk_scope_complete=scope["complete"],
+                external_artifacts=evidence["coverage"],
             ),
             evidence_inventory=dict(
                 external=dict(
@@ -181,6 +209,13 @@ def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest)
                     ],
                 ),
                 records=evidence["records"],
+                identity_records={
+                    k: evidence["identity_records"][k]
+                    for k in sorted(
+                        set(external_records)
+                        | {r["record_identity"] for r in evidence["records"].values()}
+                    )
+                },
                 crosswalk=inventory,
                 aliases=scope["aliases"],
                 players=scope["players"],

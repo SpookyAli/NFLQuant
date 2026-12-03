@@ -105,7 +105,9 @@ following exact record projections can support a disposition:
 | CONTRADICTION_RESOLUTION | Same E5 fields plus exact espn_id, corrected_gsis_id equal to pending_gsis_id, supersedes_historical_pair=true |
 
 Boolean assertions above require actual JSON booleans, not CSV text or integers.
-The split ownership reference must be distinct from its distinct-person reference.
+The split ownership conclusion and distinct-person conclusion must each have a
+sufficient supporting underlying record, and those supporting record identities
+must differ. Different field projections or claim IDs are not record separation.
 This validates the content of explicit reviewed structured assertions; it does
 not independently authenticate providers, prove factual correctness, verify the
 reviewer's identity, or supply operational authorization. A checksum establishes
@@ -235,6 +237,8 @@ unchanged Synchronization V1 snapshot fingerprint over exact selections,
 membership and source/crosswalk/game/team provenance. External fingerprint covers
 normalized manifest contract/review, artifact metadata/content hashes/retrieval
 clocks (excluding local relative paths), claims/references and dependency reviews.
+The external fingerprint additionally includes system-derived record identities,
+mandatory identity projections and complete/incomplete artifact coverage metadata.
 Identity fingerprint covers relevant players and complete aliases. Dependency
 fingerprint covers definitions/counts/coverage/reviews and RAW reference results.
 Discovery fingerprint covers the entire normalized report except created_at and
@@ -294,6 +298,101 @@ Without --output, successful stdout is JSON only; sanitized errors use stderr.
 Exit 0 means completed discovery, 1 means evidence/integrity/database/output
 failure, and 2 means argument error. Engines are disposed before file output.
 
+## PP-03 CP3.3b.6.1 — Evidence semantics hardening
+
+CRD-F001: split support is directional. For the actual selected candidate G,
+historical GSIS H on the canonical owner, and investigated ESPN E, every relevant
+correction must name historical_gsis_id=H, pending_gsis_id=G,
+corrected_gsis_id=G and espn_id=E, with H distinct from G. An otherwise valid
+correction in the reverse direction cannot support this split. Distinct-person
+records must also match H/G roles; if they carry correction or ESPN fields those
+must agree too. A pure distinct-person record need not assert ESPN ownership,
+which still requires separate support. Any incompatible correction in the relevant
+verified collection remains in the inventory and contributes an
+EVIDENCE_CONTRADICTION blocker, including uncited or selectively projected records.
+Multiple individually supported claims do not override combined directional
+inconsistency. No provider-conflict adjudication or newest-record selection occurs.
+
+CRD-F002: four different identities must not be conflated:
+
+- Artifact content identity is SHA256 of verified bytes, independent of filename,
+  local path, artifact_id or declared provider.
+- Evidence reference identity remains digest(reference), including the reviewed
+  selected_fields. Existing external_evidence_refs keep that meaning.
+- Evidence record identity is digest of {artifact_sha256, canonical_locator,
+  record_fingerprint}. canonical_locator is {csv_data_record: one-based ordinal}
+  or {json_pointer: validated pointer}. The fingerprint covers the complete record.
+  selected_fields, artifact_id, paths and claim IDs are excluded. Identical copies
+  under different paths/IDs therefore cannot manufacture separate records.
+- Provider authenticity and factual independence are not proven by any of these
+  hashes. Different valid record locators establish mechanical record separation
+  only. Review claims with unresolved provider-independence limitations remain
+  unsupported and block verification.
+
+Both split conclusions must be individually supported by different record
+identities. Only records actually sufficient for each conclusion participate;
+adding unrelated references cannot establish separation. Reusing one record
+through different projections or claim IDs does not satisfy the requirement.
+
+CRD-F003: the loader retains reviewed selected_fields, but also derives mandatory
+identity semantics from the same verified bytes and complete referenced record.
+The system projection contains the five exact identifier fields gsis_id, espn_id,
+historical_gsis_id, pending_gsis_id and corrected_gsis_id when present, plus the
+four supported Boolean assertion fields. identifier_states explicitly distinguishes
+MISSING, NULL, EMPTY, VALUE and INVALID for every identifier field. Missing/null/
+empty values never become graph nodes; strings retain exact spelling and leading
+zeros. Non-string identifiers and invalid ESPN values make coverage incomplete.
+Arbitrary descriptive fields and narrative text are never inferred as mappings.
+
+Supported collection layouts are flat CSV data records, a top-level JSON array of
+objects, or a single top-level JSON identity object. Pair records declare gsis_id
+and espn_id. JSON records must contain scalar field values; nested objects/arrays
+make collection coverage incomplete, even when top-level identity fields exist.
+Correction records declare historical_gsis_id and pending_gsis_id;
+nonempty historical/pending/corrected fields select correction semantics. A record
+with only null/empty optional correction IDs retains pair semantics. Investigation
+records declare gsis_id plus the two no-additional-conflict/investigation-complete
+assertion fields. Arrays with unsupported records or nested collection wrappers
+are not recursively inferred: collection coverage is INCOMPLETE. A cited nested
+object can still have verified bytes/reference provenance, but does not establish
+whole-artifact coverage. Uncited records in supported collections participate in
+exact connected identity investigation, including reverse ESPN and historical
+GSIS matches. Database and external scope are expanded to a joint fixed point;
+graph connectivity is investigation scope, not a same-person conclusion.
+Every cited record's mandatory identifiers are also investigated, even when they
+disagree with all identifiers declared by its claim. Claim-to-record context keeps
+that contradictory ownership visible in candidate diagnostics, without validating
+the claim. GSIS-only distinct-person records retain their historical owner in
+candidate scope without manufacturing an ESPN identifier.
+
+Bounds: at most 64 supplied artifacts, 64 MiB per file, 10,000 inspected records
+per collection and 10,000 distinct retained record identities across artifacts.
+Unsupported layouts, invalid identity semantics and record-budget exhaustion are
+explicitly reported with EVIDENCE_SCOPE_INCOMPLETE and block eligibility. If even
+a required cited record cannot fit the budget, or the artifact count exceeds its
+bound, discovery fails closed with that code rather than producing a complete
+report. The combined database/external closure is limited to 32 rounds in addition
+to the existing crosswalk bounds. There is no silent successful truncation.
+
+Report compatibility: reference inventory entries add record_identity. The new
+identity_records inventory holds deduplicated system projections of relevant and
+cited records; external_identity_record_refs links candidates to relevant records.
+coverage.external_artifacts contains per-artifact coverage status, total and
+inspected counts, content hash and diagnostic. The external evidence fingerprint
+now hashes {manifest, identity_records, coverage}; the discovery fingerprint also
+covers new report fields. This intentionally invalidates old discovery hashes
+without changing Synchronization V1 hashes, global hashing or the meaning of
+existing reference IDs. No executable-plan or approval consumer exists yet.
+
+CRD-F004, CRD-F005 and CRD-F006 are outside this bounded checkpoint and are not
+claimed resolved. The supplied task does not provide their individual finding
+definitions, so no label-to-limitation mapping is invented here. Unsupported PBP
+identifier coverage and general indirect/composite dependency traversal remain
+explicit blockers. Provider authenticity/factual ownership and operational
+PostgreSQL integration remain unverified. The CP3.3b.5 draft is not modified or
+published by this correction. No planner, approvals, apply mode or operational
+discovery is added.
+
 ## Validation and remaining boundaries
 
 Focused tests use synthetic evidence and SQL-boundary fixtures, execute the real
@@ -313,15 +412,15 @@ blockers. Identity mappings are not bitemporal and establish no historical
 pre-kickoff availability claim. This implementation does not establish the factual
 sufficiency of any historical identity investigation.
 
-Final offline validation:
+Final offline validation for CP3.3b.6.1:
 
 | Gate | Result |
 | --- | --- |
-| Focused remediation tests | 108 passed, no failures or skips |
+| Focused remediation tests | 137 passed, no failures or skips |
 | Existing synchronization tests | 104 passed, no failures or skips |
-| Full repository pytest | 3,318 passed, no failures or skips |
+| Full repository pytest | 3,347 passed, no failures or skips |
 | Ruff lint, entire repository | All checks passed |
-| Focused Ruff format | 19 files already formatted |
+| Focused Ruff format | 20 files already formatted |
 | CLI --help | Passed, exit 0 |
 | Git diff --check | Passed |
 | PostgreSQL integration | NOT EXECUTED |

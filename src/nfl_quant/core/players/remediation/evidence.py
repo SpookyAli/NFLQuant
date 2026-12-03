@@ -10,6 +10,112 @@ from pathlib import Path, PureWindowsPath
 from .contracts import DiscoveryError, digest, ordered, require, strict_json, validate_manifest
 
 MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
+MAX_STRUCTURED_RECORDS = 10000
+IDENTITY_FIELDS = (
+    "gsis_id",
+    "espn_id",
+    "historical_gsis_id",
+    "pending_gsis_id",
+    "corrected_gsis_id",
+)
+ASSERTION_FIELDS = (
+    "distinct_persons",
+    "supersedes_historical_pair",
+    "no_additional_identity_conflict_found",
+    "investigation_complete",
+)
+
+
+def identity_projection(record):
+    """Only declared flat pair, correction or investigation-record semantics."""
+    correction = any(record.get(k) not in (None, "") for k in IDENTITY_FIELDS[2:])
+    supported = (
+        (correction and {"historical_gsis_id", "pending_gsis_id"} <= record.keys())
+        or (not correction and {"gsis_id", "espn_id"} <= record.keys())
+        or (
+            not correction
+            and {"gsis_id", "investigation_complete", "no_additional_identity_conflict_found"}
+            <= record.keys()
+        )
+    )
+    fields = {k: record[k] for k in IDENTITY_FIELDS + ASSERTION_FIELDS if k in record}
+    states = {}
+    for name in IDENTITY_FIELDS:
+        value = record.get(name)
+        states[name] = (
+            "MISSING"
+            if name not in record
+            else "NULL"
+            if value is None
+            else "EMPTY"
+            if value == ""
+            else "VALUE"
+            if isinstance(value, str) and bool(value.strip())
+            else "INVALID"
+        )
+        if name == "espn_id" and states[name] == "VALUE":
+            if not value.isascii() or not value.isdigit() or int(value) <= 0:
+                states[name] = "INVALID"
+    return dict(
+        record_type="CORRECTION"
+        if correction
+        else "IDENTIFIER_PAIR"
+        if "espn_id" in record
+        else "IDENTITY_REVIEW",
+        fields=fields,
+        identifier_states=states,
+        supported=supported
+        and "INVALID" not in states.values()
+        and not any(isinstance(v, (dict, list)) for v in record.values()),
+    )
+
+
+def record_identity(artifact_hash, locator, record_fingerprint, media_type):
+    return digest(
+        dict(
+            artifact_sha256=artifact_hash,
+            canonical_locator={
+                "csv_data_record" if media_type == "text/csv" else "json_pointer": locator
+            },
+            record_fingerprint=record_fingerprint,
+        )
+    )
+
+
+def record_identifiers(record):
+    projection = record["identity_projection"]
+    ids = dict(gsis=set(), espn=set())
+    for field, state in projection["identifier_states"].items():
+        if state == "VALUE":
+            ids["espn" if field == "espn_id" else "gsis"].add(projection["fields"][field])
+    return ids
+
+
+def relevant_identity_records(evidence, seeds):
+    """Exact connected matches across supported flat verified record collections."""
+    ids = {k: set(v) for k, v in seeds.items()}
+    found = {}
+    while True:
+        before = (frozenset(ids["gsis"]), frozenset(ids["espn"]))
+        for key, row in evidence["identity_records"].items():
+            other = record_identifiers(row)
+            if any(ids[k] & other[k] for k in ids):
+                found[key] = row
+                for k in ids:
+                    ids[k].update(other[k])
+        if before == (frozenset(ids["gsis"]), frozenset(ids["espn"])):
+            return found, ids
+
+
+def structured_records(content, media_type):
+    if isinstance(content, list) and all(isinstance(r, dict) for r in content):
+        return [
+            (i + 1 if media_type == "text/csv" else f"/{i}", row)
+            for i, row in enumerate(content[:MAX_STRUCTURED_RECORDS])
+        ], len(content)
+    if isinstance(content, dict) and any(k in content for k in IDENTITY_FIELDS):
+        return [("", content)], 1
+    return [], None
 
 
 def local_file(root, relative):
@@ -116,12 +222,48 @@ def load_evidence(manifest_path):
     path = Path(manifest_path).resolve(strict=True)
     manifest = validate_manifest(strict_json(read_bytes(path)))
     root, contents, inventory = path.parent, {}, []
+    identity_records, coverage = {}, []
+    require(len(manifest["artifacts"]) <= 64, "EVIDENCE_SCOPE_INCOMPLETE")
     for artifact in manifest["artifacts"]:
         file = local_file(root, artifact["relative_path"])
         data = read_bytes(file, root)
         require(sha256(data).hexdigest() == artifact["sha256"], "EVIDENCE_HASH_MISMATCH")
         contents[artifact["artifact_id"]] = parse_artifact(data, artifact["media_type"])
         inventory.append({k: v for k, v in artifact.items() if k != "relative_path"})
+        collection, total = structured_records(
+            contents[artifact["artifact_id"]], artifact["media_type"]
+        )
+        complete = total is not None and total <= MAX_STRUCTURED_RECORDS
+        inspected = 0
+        for locator, record in collection:
+            identity = record_identity(
+                artifact["sha256"], locator, digest(record), artifact["media_type"]
+            )
+            if identity not in identity_records and len(identity_records) >= MAX_STRUCTURED_RECORDS:
+                complete = False
+                break
+            projection = identity_projection(record)
+            complete = complete and projection["supported"]
+            identity_records.setdefault(
+                identity,
+                dict(
+                    artifact_sha256=artifact["sha256"],
+                    record_locator=locator,
+                    record_fingerprint=digest(record),
+                    identity_projection=projection,
+                ),
+            )
+            inspected += 1
+        coverage.append(
+            dict(
+                artifact_id=artifact["artifact_id"],
+                artifact_sha256=artifact["sha256"],
+                coverage_status="COMPLETE" if complete else "INCOMPLETE",
+                records_total=total,
+                records_inspected=inspected,
+                diagnostic=None if complete else "EVIDENCE_SCOPE_INCOMPLETE",
+            )
+        )
     records = {}
     for claim in manifest["claims"]:
         for ref in claim["evidence_refs"]:
@@ -140,8 +282,24 @@ def load_evidence(manifest_path):
                 "EVIDENCE_PROJECTION_MISMATCH",
             )
             key = digest(ref)
+            identity = record_identity(
+                artifact["sha256"],
+                ref["record_locator"],
+                ref["record_fingerprint"],
+                artifact["media_type"],
+            )
+            # A cited nested record may be verified, but does not establish collection coverage.
+            if identity not in identity_records:
+                require(len(identity_records) < MAX_STRUCTURED_RECORDS, "EVIDENCE_SCOPE_INCOMPLETE")
+                identity_records[identity] = dict(
+                    artifact_sha256=artifact["sha256"],
+                    record_locator=ref["record_locator"],
+                    record_fingerprint=ref["record_fingerprint"],
+                    identity_projection=identity_projection(record),
+                )
             records[key] = dict(
                 reference=ref,
+                record_identity=identity,
                 evidence_category=artifact["evidence_category"],
                 provider=artifact["provider"],
             )
@@ -152,17 +310,31 @@ def load_evidence(manifest_path):
         claims=manifest["claims"],
         dependency_review=manifest["dependency_review"],
     )
-    return dict(manifest=semantic, records=records, external_evidence_fingerprint=digest(semantic))
+    return dict(
+        manifest=semantic,
+        records=records,
+        identity_records=identity_records,
+        coverage=ordered(coverage),
+        external_evidence_fingerprint=digest(
+            dict(manifest=semantic, identity_records=identity_records, coverage=ordered(coverage))
+        ),
+    )
 
 
-def supported_claim(claim, evidence):
+def supporting_records(claim, evidence, *, pending=None, historical=None, espn=None):
     """Only exact identifier-bearing structured assertions are supported in V1."""
     if claim["review_status"] != "reviewed" or claim["limitations"]:
-        return False
+        return set()
     ids = claim["applicable_identifiers"]
+    supported = set()
     for ref in claim["evidence_refs"]:
-        category = evidence["records"][digest(ref)]["evidence_category"]
-        row = ref["selected_fields"]
+        reference = evidence["records"][digest(ref)]
+        category = reference["evidence_category"]
+        record_id = reference["record_identity"]
+        projection = evidence["identity_records"][record_id]["identity_projection"]
+        if not projection["supported"]:
+            continue
+        row = projection["fields"]
         kind = claim["claim_type"]
         if kind in {"GSIS_ESPN_PAIR", "ESPN_OWNERSHIP"}:
             if (
@@ -171,7 +343,7 @@ def supported_claim(claim, evidence):
                 and row.get("gsis_id") == ids["gsis"][0]
                 and row.get("espn_id") == ids["espn"][0]
             ):
-                return True
+                supported.add(record_id)
         if kind == "NO_ADDITIONAL_IDENTITY_CONFLICT_FOUND" and category in {"E4", "E5"}:
             if (
                 row.get("gsis_id") in ids["gsis"]
@@ -179,20 +351,45 @@ def supported_claim(claim, evidence):
                 and row.get("no_additional_identity_conflict_found") is True
                 and row.get("investigation_complete") is True
             ):
-                return True
+                supported.add(record_id)
         if kind in {"DISTINCT_PERSONS", "CONTRADICTION_RESOLUTION"} and category == "E5":
+            if pending is not None and (
+                row.get("historical_gsis_id") != historical
+                or row.get("pending_gsis_id") != pending
+                or historical == pending
+                or ("corrected_gsis_id" in row and row["corrected_gsis_id"] != pending)
+                or ("espn_id" in row and row["espn_id"] != espn)
+            ):
+                continue
             if (
                 set(ids["gsis"]) == {row.get("historical_gsis_id"), row.get("pending_gsis_id")}
                 and len(ids["gsis"]) == 2
                 and row.get("distinct_persons") is True
             ):
                 if kind == "DISTINCT_PERSONS":
-                    return True
+                    supported.add(record_id)
                 if (
                     len(ids["espn"]) == 1
                     and row.get("espn_id") == ids["espn"][0]
                     and row.get("corrected_gsis_id") == row.get("pending_gsis_id")
                     and row.get("supersedes_historical_pair") is True
                 ):
-                    return True
-    return False
+                    supported.add(record_id)
+    return supported
+
+
+def supported_claim(claim, evidence):
+    return bool(supporting_records(claim, evidence))
+
+
+def direction_matches(row, *, pending, historical, espn):
+    if (
+        historical == pending
+        or row.get("historical_gsis_id") != historical
+        or row.get("pending_gsis_id") != pending
+    ):
+        return False
+    correction = "corrected_gsis_id" in row or "supersedes_historical_pair" in row
+    if correction:
+        return row.get("corrected_gsis_id") == pending and row.get("espn_id") == espn
+    return "espn_id" not in row or row["espn_id"] == espn

@@ -2,8 +2,12 @@
 
 from nfl_quant.core.players.synchronization.plan import GSIS
 
-from .contracts import digest
-from .evidence import supported_claim
+from .evidence import (
+    direction_matches,
+    relevant_identity_records,
+    supported_claim,
+    supporting_records,
+)
 
 
 def classify(gsis, local, evidence, dependencies, global_codes=()):
@@ -11,6 +15,9 @@ def classify(gsis, local, evidence, dependencies, global_codes=()):
     claims = [c for c in related if gsis in c["applicable_identifiers"]["gsis"]]
     valid = [c for c in claims if supported_claim(c, evidence)]
     codes = set(global_codes)
+    if any(r["coverage_status"] != "COMPLETE" for r in evidence["coverage"]):
+        codes.add("EVIDENCE_SCOPE_INCOMPLETE")
+    identity_records, _ = relevant_identity_records(evidence, local["identifiers"])
     uncertainties = [
         "Discovery is not operational authorization.",
         "Declared external review is not independent proof of provider authenticity.",
@@ -40,11 +47,11 @@ def classify(gsis, local, evidence, dependencies, global_codes=()):
     pairs = {(gsis, c["applicable_identifiers"]["espn"][0]) for c in pair_claims}
     # All cited structured pair evidence participates in contradiction detection, even
     # when another supported claim would otherwise justify the desired disposition.
-    for claim in related:
-        for ref in claim["evidence_refs"]:
-            row = ref["selected_fields"]
-            if isinstance(row.get("gsis_id"), str) and isinstance(row.get("espn_id"), str):
-                pairs.add((row["gsis_id"], row["espn_id"]))
+    for record in identity_records.values():
+        projection = record["identity_projection"]
+        row = projection["fields"]
+        if all(projection["identifier_states"][name] == "VALUE" for name in ("gsis_id", "espn_id")):
+            pairs.add((row["gsis_id"], row["espn_id"]))
     pairs.update(
         (r["gsis_id"], r["espn_id"])
         for r in local["records"]
@@ -64,6 +71,24 @@ def classify(gsis, local, evidence, dependencies, global_codes=()):
         codes.add("EXISTING_OWNER_MISMATCH")
     if len({a["external_id"] for a in aliases if a["namespace"] == "espn"}) > 1:
         codes.add("CANONICAL_ALIAS_CONFLICT")
+    # Incompatible corrections remain contradictions even if they would otherwise
+    # divert the candidate into an attachment/onboarding branch instead of a split.
+    for record in identity_records.values():
+        projection = record["identity_projection"]
+        if projection["record_type"] != "CORRECTION":
+            continue
+        row = projection["fields"]
+        if (
+            row.get("pending_gsis_id") != gsis
+            or row.get("historical_gsis_id") == gsis
+            or ("corrected_gsis_id" in row and row["corrected_gsis_id"] != gsis)
+            or ("espn_id" in row and row["espn_id"] not in espn)
+            or (
+                row.get("supersedes_historical_pair") is True
+                and row.get("corrected_gsis_id") != gsis
+            )
+        ):
+            codes.add("EVIDENCE_CONTRADICTION")
     kinds = {c["claim_type"] for c in valid}
     state, disposition = "insufficient_evidence", "BLOCK"
     if direct:
@@ -78,10 +103,14 @@ def classify(gsis, local, evidence, dependencies, global_codes=()):
     elif owners and other_gsis:
         required = {"DISTINCT_PERSONS", "ESPN_OWNERSHIP", "CONTRADICTION_RESOLUTION"}
         historical = next(iter(other_gsis)) if len(other_gsis) == 1 else None
+        investigated_espn = next(iter(espn)) if len(espn) == 1 else None
         scoped = [
             c
             for c in valid
-            if set(c["applicable_identifiers"]["gsis"]) == {gsis, historical}
+            if supporting_records(
+                c, evidence, pending=gsis, historical=historical, espn=investigated_espn
+            )
+            and set(c["applicable_identifiers"]["gsis"]) == {gsis, historical}
             and (
                 c["claim_type"] == "DISTINCT_PERSONS"
                 or set(c["applicable_identifiers"]["espn"]) == espn
@@ -92,22 +121,32 @@ def classify(gsis, local, evidence, dependencies, global_codes=()):
             codes.add("HISTORICAL_IDENTITY_UNVERIFIED")
         if "ESPN_OWNERSHIP" not in kinds:
             codes.add("ESPN_OWNERSHIP_UNCONFIRMED")
-        refs_distinct = {
-            digest(r)
-            for c in scoped
-            if c["claim_type"] == "DISTINCT_PERSONS"
-            for r in c["evidence_refs"]
-        }
-        refs_ownership = {
-            digest(r)
-            for c in valid
-            if c["claim_type"] == "ESPN_OWNERSHIP"
-            for r in c["evidence_refs"]
-        }
+        refs_distinct = set().union(
+            *(
+                supporting_records(
+                    c, evidence, pending=gsis, historical=historical, espn=investigated_espn
+                )
+                for c in scoped
+                if c["claim_type"] == "DISTINCT_PERSONS"
+            )
+        )
+        refs_ownership = set().union(
+            *(supporting_records(c, evidence) for c in valid if c["claim_type"] == "ESPN_OWNERSHIP")
+        )
+        for record in identity_records.values():
+            if record["identity_projection"][
+                "record_type"
+            ] == "CORRECTION" and not direction_matches(
+                record["identity_projection"]["fields"],
+                pending=gsis,
+                historical=historical,
+                espn=investigated_espn,
+            ):
+                codes.add("EVIDENCE_CONTRADICTION")
         if (
             historical is not None
             and required <= scoped_kinds
-            and refs_distinct.isdisjoint(refs_ownership)
+            and any(d != o for d in refs_distinct for o in refs_ownership)
             and all(g in {historical, gsis} and e in espn for g, e in pairs)
             and len(players) == len(owners) == 1
         ):
