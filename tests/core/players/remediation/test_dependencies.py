@@ -71,7 +71,7 @@ def test_empty_catalog_cannot_establish_zero_dependencies(engine, tmp_path):
     engine.catalog = []
     _, manifest = make_manifest(tmp_path)
     report = discover_dependencies(engine, scope(), manifest["dependency_review"])
-    assert len(report["unresolved_dependency_surfaces"]) == 5
+    assert len(report["unresolved_dependency_surfaces"]) == 6
 
 
 def test_rls_in_additional_schema_cannot_establish_zero_references(engine, tmp_path, monkeypatch):

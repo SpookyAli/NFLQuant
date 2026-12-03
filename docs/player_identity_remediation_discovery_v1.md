@@ -12,6 +12,12 @@ checkpoint does not publish it or claim acceptance of the parent contract.
 The bounded task requirements govern discovery. CP3.1 and Synchronization V1
 remain unchanged, including signed-zero compatibility, hashes and fingerprints.
 
+CP3.3b.6.2 continues from merged PR #46 at main
+`628e7393e264d782f56ae4ae94ecded61b61ba1f` (accepted predecessor head
+`244786efdf19204c784414900fb9a9ae92e8c252`). It is implemented in the isolated
+`feat/player-identity-remediation-coverage-v1` worktree. The original staged draft,
+stash and historical artifacts remain untouched. Alembic head is unchanged.
+
 ## Components and transaction boundary
 
 `core.players.remediation.discover(engine, *, source_id, selections, candidate_ids,
@@ -152,10 +158,11 @@ core.player_external_id → core.player is an identity dependency. The known
 canonical statistics, availability and two QB-context surfaces are functional
 dependencies. Any alias-row FK is an alias dependency. Newly discovered simple
 FKs are still counted but unknown semantics block verification. Missing historical
-baseline FKs, unvalidated constraints, composite FKs, indirect relationships,
-query/permission failures and relevant RLS uncertainty are explicit unknown/
-unsupported blockers. Composite/indirect row counting is **not implemented**;
-these paths are detected and blocked rather than represented as zero. Read
+baseline FKs, unvalidated constraints, unknown relationships, query/permission
+failures and RLS uncertainty remain blockers. CP3.3b.6.2 adds a reviewed empty-parent
+proof for the actual migration 0024 statistics-version → publication-member
+composite FK. Reachable unsupported composites and general indirect row counting
+remain blocked; no arbitrary relational graph executor is implemented. Read
 savepoints isolate recoverable query failures without changing transaction safety.
 
 V1 conservatively treats any enabled database RLS as unverified visibility and
@@ -182,13 +189,14 @@ not full per-record validation. Trusted investigated crosswalk records are
 separately hash/projection validated. RAW references are evidence, not automatic
 canonical functional blockers. Missing/failed columns return UNKNOWN/null, not 0.
 
-**PBP limitation:** the repository's current PBP migration/adapter preserves
-arbitrary JSON but declares no identifier-bearing player fields. Discovery reports
-raw.nflverse_pbp.raw_payload as UNKNOWN, without guessing fields or substring
-matching. This currently blocks verified candidate eligibility in the integrated
-service, even when isolated classification fixtures support a potential
-disposition. A separately established exact PBP identifier-surface contract is
-needed to close that gap. No operational candidate readiness is claimed.
+**PBP coverage:** the former unconditional UNKNOWN placeholder is replaced by
+`nflverse_pbp_player_identifier_surface_v1` inspection. Its explicit 48-field
+registry, required-season and type/key coverage checks, run eligibility, exact
+matches and resource failures are documented in
+[PBP player identifier surface V1](pbp_player_identifier_surface_v1.md).
+Only successful actual supported coverage removes the blocker. Missing, failed,
+unsupported or incomplete PBP inspection remains UNKNOWN. The adapter and hashes
+are unchanged. No operational candidate readiness is claimed.
 
 Non-relational review entries use surfaces repository_consumers,
 publication_manifests, model_artifacts, prediction_artifacts, serialized_references,
@@ -300,6 +308,9 @@ failure, and 2 means argument error. Engines are disposed before file output.
 
 ## PP-03 CP3.3b.6.1 — Evidence semantics hardening
 
+The following records the predecessor checkpoint. CP3.3b.6.2 below supersedes its
+scan/retention limits and strengthens its record-independence requirements.
+
 CRD-F001: split support is directional. For the actual selected candidate G,
 historical GSIS H on the canonical owner, and investigated ESPN E, every relevant
 correction must name historical_gsis_id=H, pending_gsis_id=G,
@@ -384,14 +395,109 @@ covers new report fields. This intentionally invalidates old discovery hashes
 without changing Synchronization V1 hashes, global hashing or the meaning of
 existing reference IDs. No executable-plan or approval consumer exists yet.
 
-CRD-F004, CRD-F005 and CRD-F006 are outside this bounded checkpoint and are not
-claimed resolved. The supplied task does not provide their individual finding
-definitions, so no label-to-limitation mapping is invented here. Unsupported PBP
-identifier coverage and general indirect/composite dependency traversal remain
-explicit blockers. Provider authenticity/factual ownership and operational
-PostgreSQL integration remain unverified. The CP3.3b.5 draft is not modified or
-published by this correction. No planner, approvals, apply mode or operational
-discovery is added.
+CP3.3b.6.1 left CRD-F004–F006 open. Their bounded completion and the newly specified
+CRD-F007/F008 follow below; general indirect traversal and unsupported PBP schemas
+still block. Provider authenticity/factual ownership and live PostgreSQL behavior
+remain unverified. The CP3.3b.5 draft is not published by these checkpoints.
+
+## PP-03 CP3.3b.6.2 — Dependency and evidence coverage completion
+
+CRD-F004 implements a bounded proof for the reviewed migration 0024 path:
+core.player → core.player_game_stats_version →
+core.player_game_stats_publication_member. The catalog still discovers all
+identity-root-reachable FKs dynamically. Direct counts remain per affected player
+and alias across the entire investigated scope, never an unrelated player's count
+or a declaration of global table emptiness. Expected direct functional columns
+are checked; changed FK shapes remain unknown semantics. Catalog scans are capped
+at 512 edges and exceeding that cap blocks verification.
+
+The exact validated fk_pgs_member_version_identity shape references
+(player_game_stats_version_id, game_id, player_id, team_id) on the version table.
+Its coverage may become PROVEN_UNREACHABLE only when every applicable incoming
+path to the version relation has successful, known, validated zero counts and any
+alternate incoming path to the member relation also proves scoped zero. Cycles,
+self edges, unknown/unsupported paths, unvalidated constraints, changed shapes,
+missing baseline FKs, failures and RLS uncertainty prevent this proof. A nonempty
+functional parent remains blocking. No member records are migrated, repaired or
+attributed. Other unsupported reachable composites remain blocking.
+
+Proof results retain dependency_id, referencing_relation, referenced_relation,
+dependency_path, root_identity_scope, supporting_dependency_refs, proof_basis and
+limitations alongside the full catalog definition. Coverage statuses distinguish
+INSPECTED, PROVEN_UNREACHABLE, UNKNOWN and UNSUPPORTED. Unsupported constraint
+diagnostics use schema.table.constraint names, avoiding accidental waivers when
+different relations reuse constraint names. Definitions, scoped counts and proof
+support all participate in the dependency fingerprint.
+
+CRD-F005 adds the separate reusable PBP surface contract and bounded RAW reader
+described in the linked document. It inspects actual stored versions and source
+provenance, preserving event versus derived references and version versus play
+counts. No statistical event or GSIS/ESPN mapping is inferred. Supported coverage
+can pass; unknown keys, types, complex structures, missing seasons/fields, limits
+and query failures remain blocking. Run eligibility is not hash verification.
+
+CRD-F006 adds integrated positive tests for ROUTE_TO_SYNCHRONIZATION,
+POTENTIAL_ATTACH_VERIFIED_GSIS, POTENTIAL_SPLIT_MISLINKED_IDENTITY and NO_OP.
+They execute real source validation, evidence loading, connected crosswalks,
+dependency counting/proofs, PBP coverage and classification using SQL-boundary
+fixtures with the actual composite shape. No coverage gates or final dispositions
+are mocked. Negative scenarios preserve fail-closed behavior. All results still
+require operator review and remain operationally_authorized=false.
+
+CRD-F007 separates the resource policies:
+
+| Policy | Limit |
+| --- | --- |
+| Maximum artifact bytes | 64 MiB per file, at most 64 artifacts |
+| Maximum records scanned | 100,000 per admitted collection and distinct scan identities across artifacts |
+| Maximum relevant records retained | 10,000 per connected investigation |
+| Maximum connected identifiers | 2,048 |
+| Maximum external closure iterations | 32 frontier rounds |
+| Maximum report evidence records | 10,000, including required citations |
+
+Full admitted artifacts are byte-hash verified and scanned to build exact
+identifier indexes. A 25,000-record collection no longer requires prefiltering;
+relevant records beyond ordinal 10,000 and uncited reverse matches are inspected.
+The internal bounded scan representation/index may exceed report retention size;
+unrelated records remain out of candidate inventories. Scanned, matching and
+retained counts are distinct. Scope/retention limits produce explicit incomplete
+diagnostics; an oversized required report fails closed instead of silently
+dropping citations or contradictions. Unsupported layouts still block.
+
+CRD-F008 requires both different record identities and different **complete record
+fingerprints** for the two sufficient split conclusions. Identical complete
+records at different locators or in differently serialized artifact containers
+cannot establish separation. This does not establish provider factual independence.
+System assertions explicitly distinguish MISSING, NULL, TRUE, FALSE and MALFORMED.
+False distinct-person, correction-supersession or no-additional-conflict evidence
+is not ignored; incomplete investigation blocks coverage without proving the
+opposite identity conclusion. CSV strings are never authoritative JSON booleans.
+Correction assertions without historical/pending person roles remain unconfirmed
+coverage, not an inferred same-person or different-person conclusion.
+
+A bounded optional E5 correction field, resolves_record_fingerprints, can list the
+exact complete fingerprints of negative records explicitly resolved by that
+reviewed correction. This is the only supported structured list within otherwise
+flat records; entries must be SHA256 strings. The correction must be supported,
+reviewed, role-specific and for the exact historical/pending/ESPN pair. It cannot
+waive unrelated negatives, malformed evidence or incomplete investigation. There
+is no automatic provider adjudication. Unresolved negative evidence anywhere in
+the connected investigation remains a blocker.
+
+Report/fingerprint additions include reachability proofs and paths; PBP registry,
+field-state/key/season coverage, occurrence/version/play counters and compact exact
+references; assertion states and explicit correction references; and external scan/
+retention diagnostics. These additions intentionally change discovery/component
+fingerprints. The existing canonical hashing algorithm, RAW hashes and historical
+Synchronization V1 fingerprints do not change. No plan or approval consumer exists.
+
+Remaining boundaries: synthetic positive results do not verify historical
+candidates. Provider authenticity, factual ownership, exhaustive non-relational
+consumer review and real PostgreSQL behavior remain unestablished. General
+reachable indirect/composite execution is not added. Source helpers still have
+their existing large temporary memory representation; admitted evidence scans
+also retain a bounded internal index. No operational discovery, approval, planner
+or apply mode is implemented. PostgreSQL integration is NOT EXECUTED.
 
 ## Validation and remaining boundaries
 
@@ -412,18 +518,20 @@ blockers. Identity mappings are not bitemporal and establish no historical
 pre-kickoff availability claim. This implementation does not establish the factual
 sufficiency of any historical identity investigation.
 
-Final offline validation for CP3.3b.6.1:
+Final offline validation for CP3.3b.6.2:
 
 | Gate | Result |
 | --- | --- |
-| Focused remediation tests | 137 passed, no failures or skips |
+| Focused remediation tests | 209 passed, no failures or skips |
 | Existing synchronization tests | 104 passed, no failures or skips |
-| Full repository pytest | 3,347 passed, no failures or skips |
+| NFLverse ingestion tests | 189 passed, no failures or skips |
+| Full repository pytest | 3,496 passed, no failures or skips |
 | Ruff lint, entire repository | All checks passed |
-| Focused Ruff format | 20 files already formatted |
+| Focused Ruff format | 29 files already formatted |
 | CLI --help | Passed, exit 0 |
 | Git diff --check | Passed |
 | PostgreSQL integration | NOT EXECUTED |
+| Alembic heads | 8ea40b1635c2, unchanged; no migration applied |
 
 Next checkpoint: **PP-03 CP3.3b.7 — Deterministic Canonical Identity Remediation
 Planner V1**. It is not implemented here. Future transactional apply requires
