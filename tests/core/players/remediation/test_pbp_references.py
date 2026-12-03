@@ -118,3 +118,83 @@ def test_typed_bound_registry_and_batched_sql_no_substring_or_latest_logic():
     saved = copy.deepcopy(engine.pbp_rows)
     inspect(engine)
     assert engine.pbp_rows == saved
+
+
+@pytest.mark.parametrize(
+    "eligibilities,matching",
+    [
+        ([True, True], [False, False]),
+        ([True, True], [True, False]),
+        ([True, False], [True, True]),
+        ([False, None], [True, True]),
+    ],
+)
+def test_matching_eligibility_populations_reconcile(eligibilities, matching):
+    engine = CoverageEngine()
+    engine.pbp_rows = [
+        pbp_row(
+            i,
+            dict.fromkeys(FIELDS) | ({"passer_player_id": A, "rusher_id": A} if match else {}),
+            eligible=eligible,
+        )
+        for i, (eligible, match) in enumerate(zip(eligibilities, matching, strict=True), 1)
+    ]
+    for row in engine.pbp_rows:
+        if row["eligible_run"] is None:
+            row["ingestion_run_id"] = None
+    report = inspect(engine)
+    assert report["counts_complete"]
+    counts = report["counts"]
+    eligible_matches = sum(e is True and m for e, m in zip(eligibilities, matching, strict=True))
+    assert (
+        report["eligible_evidence_rows"]
+        == counts["matching_eligible_raw_versions"]
+        == eligible_matches
+    )
+    assert (
+        counts["raw_versions_inspected"]
+        == counts["eligible_run_versions"] + counts["noneligible_run_versions"]
+        == 2
+    )
+    assert (
+        counts["matching_raw_versions"]
+        == counts["matching_eligible_raw_versions"] + counts["matching_noneligible_raw_versions"]
+        == sum(matching)
+    )
+    assert (
+        counts["matching_field_occurrences"]
+        == counts["matching_eligible_field_occurrences"]
+        + counts["matching_noneligible_field_occurrences"]
+        == 2 * sum(matching)
+    )
+    assert counts["matching_eligible_raw_versions"] <= counts["eligible_run_versions"]
+    assert counts["matching_noneligible_raw_versions"] <= counts["noneligible_run_versions"]
+    assert counts["matching_eligible_field_occurrences"] == 2 * eligible_matches
+    assert counts["matching_noneligible_field_occurrences"] == 2 * (
+        sum(matching) - eligible_matches
+    )
+    assert counts["matching_distinct_plays"] == int(any(matching))
+    for ref in report["source_references"]:
+        assert ref["run_eligible"] is (eligibilities[ref["raw_pbp_id"] - 1] is True)
+
+
+def test_incomplete_scan_keeps_partial_matching_counts_unverified(monkeypatch):
+    engine = CoverageEngine()
+    engine.pbp_rows.append(pbp_row(2, eligible=False))
+    monkeypatch.setattr(module, "MAX_RAW_VERSIONS", 1)
+    report = inspect(engine)
+    assert report["coverage_status"] == "UNKNOWN" and not report["counts_complete"]
+    assert report["matching_rows"] is report["eligible_evidence_rows"] is None
+    assert report["counts"]["matching_eligible_raw_versions"] == 1
+    assert report["counts"]["matching_eligible_field_occurrences"] == 1
+    assert report["counts"]["matching_noneligible_raw_versions"] == 0
+
+
+def test_matching_run_eligibility_swap_changes_fingerprint_with_equal_counts():
+    engine = CoverageEngine()
+    engine.pbp_rows = [pbp_row(1), pbp_row(2, eligible=False)]
+    first = inspect(engine)
+    engine.pbp_rows[0]["eligible_run"], engine.pbp_rows[1]["eligible_run"] = False, True
+    second = inspect(engine)
+    assert first["counts"] == second["counts"]
+    assert first["matching_evidence_fingerprint"] != second["matching_evidence_fingerprint"]

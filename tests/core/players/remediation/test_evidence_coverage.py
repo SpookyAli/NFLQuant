@@ -170,3 +170,71 @@ def test_correction_assertions_without_person_roles_are_unconfirmed(tmp_path, fi
     result = pair_classification(path)
     assert result["disposition"] == "BLOCK"
     assert "EVIDENCE_SCOPE_INCOMPLETE" in result["blocking_reason_codes"]
+
+
+@pytest.mark.parametrize("kind", ["pair", "correction", "distinct", "resolved"])
+def test_incomplete_investigation_cannot_be_waived_by_positive_claims(tmp_path, kind):
+    negative = (
+        dict(gsis_id=A, espn_id="123", investigation_complete=False)
+        if kind == "pair"
+        else correction(investigation_complete=False)
+    )
+    if kind == "distinct":
+        del negative["corrected_gsis_id"]
+        del negative["supersedes_historical_pair"]
+    positive = correction(investigation_complete=True)
+    if kind == "resolved":
+        positive["resolves_record_fingerprints"] = [digest(negative)]
+    # All positive claims cite rows 0/1; the relevant negative row is uncited.
+    path, _ = split_fixture(tmp_path, [dict(gsis_id=A, espn_id="123"), positive, negative])
+    result = split_classification(path)
+    assert result["disposition"] == "BLOCK"
+    assert "EVIDENCE_SCOPE_INCOMPLETE" in result["blocking_reason_codes"]
+
+
+@pytest.mark.parametrize(
+    "value,state,blocked",
+    [
+        (None, "NULL", True),
+        (False, "FALSE", True),
+        (True, "TRUE", False),
+        ("false", "MALFORMED", True),
+    ],
+)
+def test_directional_investigation_assertion_states(tmp_path, value, state, blocked):
+    row = correction(investigation_complete=value)
+    path, _ = split_fixture(tmp_path, [dict(gsis_id=A, espn_id="123"), row])
+    loaded = module.load_evidence(path)
+    projection = next(
+        r["identity_projection"]
+        for r in loaded["identity_records"].values()
+        if r["identity_projection"]["record_type"] == "CORRECTION"
+    )
+    assert projection["assertion_states"]["investigation_complete"] == state
+    result = split_classification(path)
+    assert (result["disposition"] == "BLOCK") is blocked
+
+
+@pytest.mark.parametrize("resolved", [False, True])
+def test_directional_negative_conflict_requires_exact_resolution(tmp_path, resolved):
+    negative = correction(no_additional_identity_conflict_found=False)
+    positive = correction()
+    if resolved:
+        positive["resolves_record_fingerprints"] = [digest(negative)]
+    path, _ = split_fixture(tmp_path, [dict(gsis_id=A, espn_id="123"), positive, negative])
+    result = split_classification(path)
+    assert (result["disposition"] == "POTENTIAL_SPLIT_MISLINKED_IDENTITY") is resolved
+    assert ("EVIDENCE_CONTRADICTION" in result["blocking_reason_codes"]) is not resolved
+
+
+def test_unrelated_directional_negative_does_not_block_candidate(tmp_path):
+    unrelated = correction(
+        historical_gsis_id="other",
+        pending_gsis_id=B,
+        corrected_gsis_id=B,
+        espn_id="456",
+        investigation_complete=False,
+        no_additional_identity_conflict_found=False,
+    )
+    path, _ = split_fixture(tmp_path, [dict(gsis_id=A, espn_id="123"), correction(), unrelated])
+    assert split_classification(path)["disposition"] == "POTENTIAL_SPLIT_MISLINKED_IDENTITY"

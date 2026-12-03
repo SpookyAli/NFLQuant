@@ -47,6 +47,7 @@ def inspect_pbp(connection, source_id, identifiers, required_seasons=()):
     counts = Counter()
     fields = {name: Counter() for name in FIELDS}
     keys, seasons, diagnostics, refs, versions, plays = set(), set(), set(), [], set(), set()
+    eligible_versions, noneligible_versions = set(), set()
     after, complete = 0, True
     try:
         while True:
@@ -76,9 +77,8 @@ def inspect_pbp(connection, source_id, identifiers, required_seasons=()):
                 after = row["raw_pbp_id"]
                 counts["raw_versions_inspected"] += 1
                 seasons.add(row["season"])
-                counts[
-                    "eligible_run_versions" if row["eligible_run"] else "noneligible_run_versions"
-                ] += 1
+                run_eligible = row["eligible_run"] is True
+                counts["eligible_run_versions" if run_eligible else "noneligible_run_versions"] += 1
                 if row["payload_type"] != "object":
                     diagnostics.add("PBP_NON_OBJECT_PAYLOAD")
                 keys.update(row["top_level_keys"] or [])
@@ -119,15 +119,24 @@ def inspect_pbp(connection, source_id, identifiers, required_seasons=()):
                             identifier_namespace="gsis",
                             identifier_value=value,
                             field_category="event" if name in EVENT_FIELDS else "derived",
+                            run_eligible=run_eligible,
                         )
                     )
                     counts["matching_field_occurrences"] += 1
+                    counts[
+                        "matching_eligible_field_occurrences"
+                        if run_eligible
+                        else "matching_noneligible_field_occurrences"
+                    ] += 1
                     counts[
                         "matching_event_field_occurrences"
                         if name in EVENT_FIELDS
                         else "matching_derived_field_occurrences"
                     ] += 1
                     versions.add(row["raw_pbp_id"])
+                    (eligible_versions if run_eligible else noneligible_versions).add(
+                        row["raw_pbp_id"]
+                    )
                     plays.add((row["source_game_id"], row["source_play_id"]))
                 if not complete:
                     break
@@ -150,7 +159,7 @@ def inspect_pbp(connection, source_id, identifiers, required_seasons=()):
         coverage_status="INSPECTED" if complete else "UNKNOWN",
         matching_rows=len(versions) if complete else None,
         applicable_seasons=sorted(seasons),
-        eligible_evidence_rows=counts["eligible_run_versions"] if complete else None,
+        eligible_evidence_rows=len(eligible_versions) if complete else None,
         counts_complete=complete,
         counts={
             **{
@@ -160,11 +169,15 @@ def inspect_pbp(connection, source_id, identifiers, required_seasons=()):
                     "eligible_run_versions",
                     "noneligible_run_versions",
                     "matching_field_occurrences",
+                    "matching_eligible_field_occurrences",
+                    "matching_noneligible_field_occurrences",
                     "matching_event_field_occurrences",
                     "matching_derived_field_occurrences",
                 )
             },
             "matching_raw_versions": len(versions),
+            "matching_eligible_raw_versions": len(eligible_versions),
+            "matching_noneligible_raw_versions": len(noneligible_versions),
             "matching_distinct_plays": len(plays),
         },
         field_states={k: dict(v) for k, v in fields.items()},

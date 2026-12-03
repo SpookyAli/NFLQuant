@@ -533,6 +533,80 @@ Final offline validation for CP3.3b.6.2:
 | PostgreSQL integration | NOT EXECUTED |
 | Alembic heads | 8ea40b1635c2, unchanged; no migration applied |
 
+## Final contract consistency hardening: CRD-F009–CRD-F011
+
+CRD-F009 evaluates investigation assertions across relevant identity records in
+the candidate's connected scope. A directional correction or distinct-person
+record need not repeat a direct gsis_id. An explicit JSON Boolean
+investigation_complete=false produces EVIDENCE_SCOPE_INCOMPLETE, including on
+uncited relevant records. Positive ownership/correction claims and exact negative
+record resolutions cannot waive incomplete investigation. MISSING, NULL, FALSE,
+TRUE and MALFORMED remain distinct; CSV Boolean-looking strings are malformed,
+not authoritative Booleans. Null/malformed assertions remain incomplete. Relevant
+no_additional_identity_conflict_found=false remains EVIDENCE_CONTRADICTION unless
+resolved by the supported reviewed exact historical/pending/ESPN correction and
+full negative-record fingerprint. Assertions outside the connected scope are
+not applied to the candidate. Valid complete corrections remain eligible.
+
+CRD-F010 separates global PBP scan counts (raw_versions_inspected,
+eligible_run_versions, noneligible_run_versions) from matching-scope counts:
+matching_eligible_raw_versions, matching_noneligible_raw_versions,
+matching_eligible_field_occurrences and matching_noneligible_field_occurrences.
+Version populations use distinct RAW IDs; multiple matching fields count once
+per version. On complete inspection, eligible_evidence_rows is exactly
+matching_eligible_raw_versions. Global inspected, matching-version and matching-
+occurrence populations each reconcile to their eligible/noneligible partitions.
+Matching versions are subsets of their corresponding inspected populations.
+Incomplete inspection remains UNKNOWN with counts_complete=false, explicitly
+partial counters and null matching_rows/eligible_evidence_rows.
+
+Each matching source reference now includes run_eligible from the existing
+verified run predicate; missing/nonqualifying runs are noneligible diagnostic
+references, never promoted to ownership evidence. Run eligibility is separate
+from per-record hash verification. Per-reference eligibility participates in
+matching_evidence_fingerprint and dependency/discovery fingerprints: swapping
+eligibility between matching versions changes fingerprints even with equal
+aggregate counts. These report additions intentionally change those discovery
+fingerprints; global source hashing and historical Synchronization V1
+fingerprints are unchanged.
+
+CRD-F011 corrects the supplied historical CP3.3b.6.2A attribution reference to
+pending_gsis_field_occurrences=70, pending_event_field_occurrences=41 and
+pending_derived_field_occurrences=29. The prior 40/30 split was a manual
+consolidation discrepancy. These remain historical documentation references,
+not production constants or a new operational audit. Historical artifacts and
+RAW records were not modified.
+
+Regression coverage includes pair/directional/distinct-person incompleteness,
+uncited negatives, positive claims and exact resolutions that cannot waive it,
+explicit assertion states, exact negative-conflict resolution and unrelated
+scope isolation. Integrated discovery verifies directional incompleteness yields
+BLOCK with EVIDENCE_SCOPE_INCOMPLETE. PBP cases cover unrelated eligible rows,
+eligible/noneligible/missing-run matches, multiple fields/versions per play,
+zero eligible matches, partial scan counters, full count reconciliation and
+same-count eligibility swaps through discovery fingerprints.
+
+Final consistency-hardening offline validation (19 added regression cases):
+
+| Gate | Result |
+| --- | --- |
+| Focused remediation tests | 228 passed, no failures or skips |
+| Existing synchronization tests | 104 passed, no failures or skips |
+| NFLverse ingestion tests | 189 passed, no failures or skips |
+| Full repository pytest | 3,515 passed, no failures or skips |
+| Ruff lint, entire repository | All checks passed |
+| Focused Ruff format | 5 changed Python files already formatted |
+| Discovery CLI --help | Passed, exit 0 |
+| Git diff --check | Passed |
+| PostgreSQL integration | NOT EXECUTED |
+
+PostgreSQL integration: **NOT EXECUTED**; no separately authorized disposable
+database was used. No historical operational discovery, operational write,
+identity mutation, approval processing, migration or apply mode was executed.
+Synthetic validation does not establish operational candidate readiness, source
+authenticity or factual ownership. Existing read-only transactions, bounded
+reachability, the 48-field registry and resource limits remain unchanged.
+
 Next checkpoint: **PP-03 CP3.3b.7 — Deterministic Canonical Identity Remediation
 Planner V1**. It is not implemented here. Future transactional apply requires
 separate contracts, authorization and PostgreSQL integration testing.

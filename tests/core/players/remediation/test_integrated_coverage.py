@@ -7,7 +7,7 @@ from nfl_quant.core.players.remediation import evidence as evidence_module
 from nfl_quant.core.players.remediation.contracts import DiscoveryError
 
 from .conftest import A, alias, fk, make_manifest
-from .coverage_fixtures import CoverageEngine
+from .coverage_fixtures import CoverageEngine, pbp_row
 from .test_evidence_semantics import correction, split_fixture
 
 
@@ -165,3 +165,25 @@ def test_dependency_proof_and_pbp_source_changes_affect_fingerprint(tmp_path):
     assert first["dependency_fingerprint"] != second["dependency_fingerprint"]
     engine.relation_counts["core.player_game_stats_version"] = {7: 1}
     assert run(engine, path)["dependency_fingerprint"] != second["dependency_fingerprint"]
+
+
+def test_integrated_uncited_directional_incomplete_investigation_blocks(tmp_path):
+    engine, _ = attachment(tmp_path)
+    engine.inputs["mappings"].append(alias("gsis", "legacy", index=2))
+    path, _ = split_fixture(
+        tmp_path,
+        [dict(gsis_id=A, espn_id="123"), correction(), correction(investigation_complete=False)],
+    )
+    candidate = run(engine, path)["candidates"][0]
+    assert candidate["disposition"] == "BLOCK"
+    assert "EVIDENCE_SCOPE_INCOMPLETE" in candidate["blocking_reason_codes"]
+
+
+def test_integrated_matching_eligibility_swap_changes_discovery_fingerprints(tmp_path):
+    engine, path = attachment(tmp_path)
+    engine.pbp_rows = [pbp_row(1), pbp_row(2, eligible=False)]
+    first = run(engine, path)
+    engine.pbp_rows[0]["eligible_run"], engine.pbp_rows[1]["eligible_run"] = False, True
+    second = run(engine, path)
+    assert first["dependency_fingerprint"] != second["dependency_fingerprint"]
+    assert first["discovery_fingerprint"] != second["discovery_fingerprint"]

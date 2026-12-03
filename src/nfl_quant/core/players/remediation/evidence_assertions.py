@@ -22,7 +22,7 @@ def negative_assertions(pending, historical, espn, evidence, records, split_requ
         if any(state in {"NULL", "MALFORMED"} for state in states.values()):
             codes.add("EVIDENCE_SCOPE_INCOMPLETE")
         # Records have already been filtered to this candidate's connected scope.
-        investigation = isinstance(row.get("gsis_id"), str) and bool(row["gsis_id"])
+        investigation = any(state == "VALUE" for state in projection["identifier_states"].values())
         directional = (
             historical is not None
             and row.get("pending_gsis_id") == pending
@@ -43,7 +43,7 @@ def negative_assertions(pending, historical, espn, evidence, records, split_requ
         )
         exact_resolution_scope = directional or (
             investigation
-            and row["gsis_id"] in {pending, historical}
+            and row.get("gsis_id") in {pending, historical}
             and row.get("espn_id", espn) == espn
         )
         if negative and not (

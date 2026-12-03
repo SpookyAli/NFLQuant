@@ -97,19 +97,36 @@ Counters distinguish:
 - matching_event_field_occurrences versus matching_derived_field_occurrences;
 - matching_raw_versions: unique matching raw_pbp_id values;
 - matching_distinct_plays: unique source_game_id/source_play_id pairs;
-- eligible_run_versions and noneligible_run_versions across inspected versions.
+- raw_versions_inspected, eligible_run_versions and noneligible_run_versions
+  across all inspected versions, including those without matching identifiers;
+- matching_eligible_raw_versions and matching_noneligible_raw_versions, each
+  counting distinct matching RAW-version IDs rather than field occurrences;
+- matching_eligible_field_occurrences and matching_noneligible_field_occurrences.
+
+For complete inspection, eligible_evidence_rows equals
+matching_eligible_raw_versions. Eligible unrelated versions do not contribute.
+The global inspected population equals eligible_run_versions plus
+noneligible_run_versions; matching_raw_versions equals the two matching-version
+populations combined, and matching_field_occurrences equals the two matching
+field-occurrence populations combined. Matching versions are subsets of their
+respective global inspected populations. UNKNOWN inspection retains explicitly
+partial counters (counts_complete=false), with matching_rows and
+eligible_evidence_rows null.
 
 Several fields can match in one version, and several versions can describe one
 play. Neither is an extra distinct play or statistical event. Run eligibility
 requires matching source ownership, dataset_name=pbp, succeeded status, non-null
-start/finish clocks and finish >= start. Noneligible versions remain separately
-counted diagnostic evidence. This is **not** full per-record hash verification.
+start/finish clocks and finish >= start. Missing or nonqualifying runs are
+noneligible. Noneligible versions remain separately counted diagnostic evidence,
+not trusted ownership evidence. This is **not** full per-record hash verification.
 
 Each matching reference retains raw_pbp_id, original source_record_hash,
 ingestion_run_id, source_game_id, source_play_id, observed_at, field_name,
-identifier_namespace, exact identifier_value and event/derived category. Canonical
+identifier_namespace, exact identifier_value, event/derived category and
+run_eligible, the Boolean result of the verified run-eligibility predicate. Canonical
 hashes of deterministically ordered references distinguish changed matching
-evidence even when aggregate counts remain equal. The parent dependency and
+evidence even when aggregate counts remain equal, including an eligibility swap
+between two matching versions. The parent dependency and
 discovery fingerprints cover coverage, counts and references. No global source
 hashing definition or historical synchronization fingerprint is changed.
 
@@ -119,13 +136,15 @@ The **supplied** CP3.3b.6.2A audit reported source 1, seasons 2018–2026:
 408,647 RAW versions, 408,096 distinct plays, 2,334 games and 551 additional
 versions; zero non-object payloads; all 408,647 versions run-eligible. It examined
 100 identifier-related fields, found 47 fields with standard GSIS values and one
-registered all-null field. Pending identities had 70 field occurrences (40 event,
-30 derived); investigated historical GSIS had zero occurrences and investigated
+registered all-null field. Pending identities had 70 field occurrences (41 event,
+29 derived); investigated historical GSIS had zero occurrences and investigated
 ESPN text had zero matches. Keys in that inspected population were present in
 every payload; no complex or delimiter-containing values were observed there.
 These are supplied historical references, not constants or independently rerun
 results. They establish neither exhaustive nested coverage nor future schema
 compatibility. No historical dataset or operational artifact was refreshed.
+The previous 40 event / 30 derived split was a manual consolidation discrepancy;
+this documentation correction does not change historical artifacts or RAW data.
 
 SQL-boundary and PostgreSQL-dialect tests cover registry/value semantics,
 version/play counts, noneligible runs, schema drift, failures, resource bounds and
@@ -135,6 +154,8 @@ historical discovery was not executed. Provider authenticity, canonical ownershi
 correctness and temporal/statistical attribution require separate evidence and
 contracts. No operational candidate readiness is established by synthetic tests.
 
-Final offline gate: 209 remediation tests, 104 synchronization tests, 189 NFLverse
-ingestion tests and 3,496 full-suite tests passed, with no failures or skips.
-Ruff lint, focused formatting (29 files), CLI help and Git diff checks passed.
+The original CP3.3b.6.2 offline gate passed 209 remediation tests, 104
+synchronization tests, 189 NFLverse ingestion tests and 3,496 full-suite tests.
+Final consistency-hardening validation is recorded in
+[the discovery contract](player_identity_remediation_discovery_v1.md), in its
+final contract consistency hardening section.
