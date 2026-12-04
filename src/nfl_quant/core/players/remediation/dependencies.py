@@ -3,6 +3,12 @@
 from sqlalchemy import String, bindparam, text
 
 from .contracts import SURFACES, digest, ordered
+from .pbp_references import inspect_pbp
+from .reachability import (
+    MAX_DEPENDENCY_EDGES,
+    prove_empty_statistics_path,
+    reviewed_statistics_edge,
+)
 
 CATALOG = text("""
 SELECT ns.nspname AS referencing_schema, rel.relname AS referencing_table,
@@ -46,11 +52,19 @@ def guarded(connection, operation):
 
 
 def discover_dependencies(connection, scope, review):
-    catalog = guarded(connection, lambda: [dict(r) for r in connection.execute(CATALOG).mappings()])
+    catalog = guarded(
+        connection,
+        lambda: [
+            dict(r)
+            for r in connection.execute(CATALOG).mappings().fetchmany(MAX_DEPENDENCY_EDGES + 1)
+        ],
+    )
     results, unresolved = [], []
     if catalog is None:
         unresolved.append("catalog:query_failed")
         catalog = []
+    if len(catalog) > MAX_DEPENDENCY_EDGES:
+        unresolved.append("catalog:resource_limit")
     present = {
         (r["referencing_schema"], r["referencing_table"])
         for r in catalog
@@ -59,9 +73,19 @@ def discover_dependencies(connection, scope, review):
     for schema, table in sorted(FUNCTIONAL | {("core", "player_external_id")}):
         if (schema, table) not in present:
             unresolved.append(f"baseline_fk_missing:{schema}.{table}")
+    if not any(reviewed_statistics_edge(fk) for fk in catalog):
+        unresolved.append(
+            "baseline_fk_missing:core.player_game_stats_publication_member.version_identity"
+        )
     quote = connection.dialect.identifier_preparer.quote_identifier
     roots = {
-        ("core", "player"): ("player_id", [r["player_id"] for r in scope["players"]]),
+        ("core", "player"): (
+            "player_id",
+            sorted(
+                {r["player_id"] for r in scope["players"]}
+                | {r["player_id"] for r in scope["aliases"]}
+            ),
+        ),
         ("core", "player_external_id"): (
             "player_external_id",
             [r["player_external_id"] for r in scope["aliases"]],
@@ -85,8 +109,13 @@ def discover_dependencies(connection, scope, review):
             counts=[],
             coverage_status="UNKNOWN",
             category="unknown_dependency_rows",
+            dependency_path=[
+                ".".join(target),
+                fk["referencing_schema"] + "." + fk["referencing_table"],
+            ],
         )
         child = fk["referencing_schema"], fk["referencing_table"]
+        constraint_key = ".".join((*child, fk["constraint_name"]))
         if (
             target not in roots
             or len(fk["referencing_columns"]) != 1
@@ -94,7 +123,8 @@ def discover_dependencies(connection, scope, review):
             or not fk["constraint_validated"]
         ):
             result["diagnostic"] = "UNSUPPORTED_DEPENDENCY_STRUCTURE"
-            unresolved.append(fk["constraint_name"])
+            result["coverage_status"] = "UNSUPPORTED"
+            unresolved.append(constraint_key)
             results.append(result)
             continue
         if target == ("core", "player_external_id"):
@@ -102,9 +132,17 @@ def discover_dependencies(connection, scope, review):
         elif child == ("core", "player_external_id"):
             result["category"] = "identity_dependency_rows"
         elif child in FUNCTIONAL:
-            result["category"] = "functional_dependency_rows"
+            expected_column = (
+                "qb1_player_id"
+                if "qb" in child[1] or "pregame_context" in child[1]
+                else "player_id"
+            )
+            if fk["referencing_columns"] == [expected_column]:
+                result["category"] = "functional_dependency_rows"
+            else:
+                unresolved.append(constraint_key + ":unknown_semantics")
         else:
-            unresolved.append(fk["constraint_name"] + ":unknown_semantics")
+            unresolved.append(constraint_key + ":unknown_semantics")
         column = quote(fk["referencing_columns"][0])
         statement = text(
             f"SELECT {column} AS target_id, count(*) AS matching_rows "
@@ -120,7 +158,7 @@ def discover_dependencies(connection, scope, review):
         )
         if counts is None:
             result["diagnostic"] = "DEPENDENCY_SCOPE_UNKNOWN"
-            unresolved.append(fk["constraint_name"] + ":query_failed")
+            unresolved.append(constraint_key + ":query_failed")
         else:
             by_id = {r["target_id"]: r["matching_rows"] for r in counts}
             result.update(
@@ -143,6 +181,18 @@ def discover_dependencies(connection, scope, review):
     )
     if rls is None or rls:
         unresolved.append("row_level_security:unverified")
+    proven = prove_empty_statistics_path(
+        results,
+        dict(
+            player_ids=sorted(roots[("core", "player")][1]),
+            alias_ids=sorted(roots[("core", "player_external_id")][1]),
+        ),
+        visibility_verified=rls == 0
+        and "catalog:query_failed" not in unresolved
+        and "catalog:resource_limit" not in unresolved
+        and not any(item.startswith("baseline_fk_missing:") for item in unresolved),
+    )
+    unresolved = [item for item in unresolved if item not in proven]
     reviewed = {r["surface"]: r for r in review}
     for surface in sorted(SURFACES):
         item = reviewed.get(surface)
@@ -159,7 +209,7 @@ def discover_dependencies(connection, scope, review):
     )
 
 
-def raw_references(connection, source_id, ids):
+def raw_references(connection, source_id, ids, required_seasons=()):
     results = []
     for table, column, namespace, dataset, season in RAW_SURFACES:
         # Identifiers below are internal migration-inspected registry constants.
@@ -196,19 +246,5 @@ def raw_references(connection, source_id, ids):
         if found is not None:
             result.update(found, applicable_seasons=found["applicable_seasons"] or [])
         results.append(result)
-    # The PBP adapter preserves arbitrary payload fields but declares no identifier contract.
-    results.append(
-        dict(
-            surface="raw.nflverse_pbp.raw_payload",
-            identifier_namespace="gsis",
-            coverage_status="UNKNOWN",
-            matching_rows=None,
-            applicable_seasons=None,
-            eligible_evidence_rows=None,
-            limitations=[
-                "No identifier-bearing PBP field is declared by the current adapter; "
-                "no guessed JSON path or substring identity matching is used."
-            ],
-        )
-    )
+    results.append(inspect_pbp(connection, source_id, set(ids["gsis"]), required_seasons))
     return ordered(results)

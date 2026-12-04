@@ -3,6 +3,7 @@
 import csv
 import io
 import os
+import re
 import stat
 from hashlib import sha256
 from pathlib import Path, PureWindowsPath
@@ -10,7 +11,11 @@ from pathlib import Path, PureWindowsPath
 from .contracts import DiscoveryError, digest, ordered, require, strict_json, validate_manifest
 
 MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
-MAX_STRUCTURED_RECORDS = 10000
+MAX_RECORDS_SCANNED = 100000
+MAX_RELEVANT_RECORDS_RETAINED = 10000
+MAX_CONNECTED_IDENTIFIERS = 2048
+MAX_CLOSURE_ITERATIONS = 32
+MAX_REPORT_EVIDENCE_RECORDS = 10000
 IDENTITY_FIELDS = (
     "gsis_id",
     "espn_id",
@@ -28,7 +33,9 @@ ASSERTION_FIELDS = (
 
 def identity_projection(record):
     """Only declared flat pair, correction or investigation-record semantics."""
-    correction = any(record.get(k) not in (None, "") for k in IDENTITY_FIELDS[2:])
+    correction = any(record.get(k) not in (None, "") for k in IDENTITY_FIELDS[2:]) or any(
+        k in record for k in ("distinct_persons", "supersedes_historical_pair")
+    )
     supported = (
         (correction and {"historical_gsis_id", "pending_gsis_id"} <= record.keys())
         or (not correction and {"gsis_id", "espn_id"} <= record.keys())
@@ -38,7 +45,23 @@ def identity_projection(record):
             <= record.keys()
         )
     )
-    fields = {k: record[k] for k in IDENTITY_FIELDS + ASSERTION_FIELDS if k in record}
+    fields = {
+        k: record[k]
+        for k in IDENTITY_FIELDS + ASSERTION_FIELDS + ("resolves_record_fingerprints",)
+        if k in record
+    }
+    assertion_states = {
+        k: "MISSING"
+        if k not in record
+        else "NULL"
+        if record[k] is None
+        else "TRUE"
+        if record[k] is True
+        else "FALSE"
+        if record[k] is False
+        else "MALFORMED"
+        for k in ASSERTION_FIELDS
+    }
     states = {}
     for name in IDENTITY_FIELDS:
         value = record.get(name)
@@ -64,9 +87,25 @@ def identity_projection(record):
         else "IDENTITY_REVIEW",
         fields=fields,
         identifier_states=states,
+        assertion_states=assertion_states,
         supported=supported
         and "INVALID" not in states.values()
-        and not any(isinstance(v, (dict, list)) for v in record.values()),
+        and not any(v in {"NULL", "MALFORMED"} for v in assertion_states.values())
+        and not any(
+            isinstance(v, (dict, list))
+            for k, v in record.items()
+            if k != "resolves_record_fingerprints"
+        )
+        and (
+            "resolves_record_fingerprints" not in record
+            or (
+                isinstance(record["resolves_record_fingerprints"], list)
+                and all(
+                    isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)
+                    for v in record["resolves_record_fingerprints"]
+                )
+            )
+        ),
     )
 
 
@@ -95,23 +134,40 @@ def relevant_identity_records(evidence, seeds):
     """Exact connected matches across supported flat verified record collections."""
     ids = {k: set(v) for k, v in seeds.items()}
     found = {}
-    while True:
-        before = (frozenset(ids["gsis"]), frozenset(ids["espn"]))
-        for key, row in evidence["identity_records"].items():
-            other = record_identifiers(row)
-            if any(ids[k] & other[k] for k in ids):
-                found[key] = row
-                for k in ids:
-                    ids[k].update(other[k])
-        if before == (frozenset(ids["gsis"]), frozenset(ids["espn"])):
+    frontier = {(k, value) for k in ids for value in ids[k]}
+    visited = set()
+    for _ in range(MAX_CLOSURE_ITERATIONS):
+        if sum(map(len, ids.values())) > MAX_CONNECTED_IDENTIFIERS:
+            break
+        matches = set().union(*(evidence["identifier_index"].get(key, set()) for key in frontier))
+        visited.update(frontier)
+        frontier = set()
+        for key in sorted(matches):
+            if key in found:
+                continue
+            if len(found) >= MAX_RELEVANT_RECORDS_RETAINED:
+                evidence["investigation_limits"].add("relevant_record_retention")
+                evidence["investigation_diagnostics"].add("EVIDENCE_SCOPE_INCOMPLETE")
+                return found, ids
+            row = evidence["identity_records"][key]
+            found[key] = row
+            for namespace, values in record_identifiers(row).items():
+                ids[namespace].update(values)
+                frontier.update(
+                    (namespace, value) for value in values if (namespace, value) not in visited
+                )
+        if not frontier:
             return found, ids
+    evidence["investigation_limits"].add("connected_identifier_or_iteration_limit")
+    evidence["investigation_diagnostics"].add("EVIDENCE_SCOPE_INCOMPLETE")
+    return found, ids
 
 
 def structured_records(content, media_type):
     if isinstance(content, list) and all(isinstance(r, dict) for r in content):
         return [
             (i + 1 if media_type == "text/csv" else f"/{i}", row)
-            for i, row in enumerate(content[:MAX_STRUCTURED_RECORDS])
+            for i, row in enumerate(content[:MAX_RECORDS_SCANNED])
         ], len(content)
     if isinstance(content, dict) and any(k in content for k in IDENTITY_FIELDS):
         return [("", content)], 1
@@ -233,13 +289,13 @@ def load_evidence(manifest_path):
         collection, total = structured_records(
             contents[artifact["artifact_id"]], artifact["media_type"]
         )
-        complete = total is not None and total <= MAX_STRUCTURED_RECORDS
+        complete = total is not None and total <= MAX_RECORDS_SCANNED
         inspected = 0
         for locator, record in collection:
             identity = record_identity(
                 artifact["sha256"], locator, digest(record), artifact["media_type"]
             )
-            if identity not in identity_records and len(identity_records) >= MAX_STRUCTURED_RECORDS:
+            if identity not in identity_records and len(identity_records) >= MAX_RECORDS_SCANNED:
                 complete = False
                 break
             projection = identity_projection(record)
@@ -290,7 +346,7 @@ def load_evidence(manifest_path):
             )
             # A cited nested record may be verified, but does not establish collection coverage.
             if identity not in identity_records:
-                require(len(identity_records) < MAX_STRUCTURED_RECORDS, "EVIDENCE_SCOPE_INCOMPLETE")
+                require(len(identity_records) < MAX_RECORDS_SCANNED, "EVIDENCE_SCOPE_INCOMPLETE")
                 identity_records[identity] = dict(
                     artifact_sha256=artifact["sha256"],
                     record_locator=ref["record_locator"],
@@ -310,10 +366,18 @@ def load_evidence(manifest_path):
         claims=manifest["claims"],
         dependency_review=manifest["dependency_review"],
     )
+    identifier_index = {}
+    for key, record in identity_records.items():
+        for namespace, values in record_identifiers(record).items():
+            for value in values:
+                identifier_index.setdefault((namespace, value), set()).add(key)
     return dict(
         manifest=semantic,
         records=records,
         identity_records=identity_records,
+        identifier_index=identifier_index,
+        investigation_limits=set(),
+        investigation_diagnostics=set(),
         coverage=ordered(coverage),
         external_evidence_fingerprint=digest(
             dict(manifest=semantic, identity_records=identity_records, coverage=ordered(coverage))

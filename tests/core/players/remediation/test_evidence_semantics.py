@@ -266,7 +266,7 @@ def test_collection_resource_limit_blocks_instead_of_claiming_complete(tmp_path,
     path, _ = make_manifest(
         tmp_path, records=[dict(gsis_id=A, espn_id="123"), dict(gsis_id=B, espn_id="123")]
     )
-    monkeypatch.setattr(module, "MAX_STRUCTURED_RECORDS", 1)
+    monkeypatch.setattr(module, "MAX_RECORDS_SCANNED", 1)
     evidence = module.load_evidence(path)
     assert evidence["coverage"][0]["records_total"] == 2
     assert evidence["coverage"][0]["records_inspected"] == 1
@@ -339,7 +339,7 @@ def test_coverage_changes_affect_evidence_fingerprint(tmp_path, monkeypatch):
         tmp_path, records=[dict(gsis_id=A, espn_id="123"), dict(gsis_id=B, espn_id="123")]
     )
     first = module.load_evidence(path)
-    monkeypatch.setattr(module, "MAX_STRUCTURED_RECORDS", 1)
+    monkeypatch.setattr(module, "MAX_RECORDS_SCANNED", 1)
     second = module.load_evidence(path)
     assert first["external_evidence_fingerprint"] != second["external_evidence_fingerprint"]
 

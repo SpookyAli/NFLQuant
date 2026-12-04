@@ -8,6 +8,7 @@ from .evidence import (
     supported_claim,
     supporting_records,
 )
+from .evidence_assertions import negative_assertions
 
 
 def classify(gsis, local, evidence, dependencies, global_codes=()):
@@ -18,6 +19,7 @@ def classify(gsis, local, evidence, dependencies, global_codes=()):
     if any(r["coverage_status"] != "COMPLETE" for r in evidence["coverage"]):
         codes.add("EVIDENCE_SCOPE_INCOMPLETE")
     identity_records, _ = relevant_identity_records(evidence, local["identifiers"])
+    codes.update(evidence["investigation_diagnostics"])
     uncertainties = [
         "Discovery is not operational authorization.",
         "Declared external review is not independent proof of provider authenticity.",
@@ -67,6 +69,16 @@ def classify(gsis, local, evidence, dependencies, global_codes=()):
     owners = {
         a["player_id"] for a in aliases if a["namespace"] == "espn" and a["external_id"] in espn
     }
+    codes.update(
+        negative_assertions(
+            gsis,
+            next(iter(other_gsis)) if len(other_gsis) == 1 else None,
+            next(iter(espn)) if len(espn) == 1 else None,
+            evidence,
+            identity_records,
+            split_required=bool(owners and other_gsis),
+        )
+    )
     if len(owners) > 1 or len(direct) > 1:
         codes.add("EXISTING_OWNER_MISMATCH")
     if len({a["external_id"] for a in aliases if a["namespace"] == "espn"}) > 1:
@@ -146,7 +158,13 @@ def classify(gsis, local, evidence, dependencies, global_codes=()):
         if (
             historical is not None
             and required <= scoped_kinds
-            and any(d != o for d in refs_distinct for o in refs_ownership)
+            and any(
+                d != o
+                and evidence["identity_records"][d]["record_fingerprint"]
+                != evidence["identity_records"][o]["record_fingerprint"]
+                for d in refs_distinct
+                for o in refs_ownership
+            )
             and all(g in {historical, gsis} and e in espn for g, e in pairs)
             and len(players) == len(owners) == 1
         ):

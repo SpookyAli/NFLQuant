@@ -12,7 +12,12 @@ from .classification import classify
 from .contracts import DISCOVERY, RESOLVER, DiscoveryError, digest, ordered, require
 from .crosswalk import connected, investigate
 from .dependencies import discover_dependencies, raw_references
-from .evidence import load_evidence, record_identifiers, relevant_identity_records
+from .evidence import (
+    MAX_REPORT_EVIDENCE_RECORDS,
+    load_evidence,
+    record_identifiers,
+    relevant_identity_records,
+)
 
 
 def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest):
@@ -74,7 +79,12 @@ def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest)
             dependencies = discover_dependencies(
                 connection, scope, evidence["manifest"]["dependency_review"]
             )
-            raw = raw_references(connection, source_id, scope["identifiers"])
+            raw = raw_references(
+                connection,
+                source_id,
+                scope["identifiers"],
+                required_seasons=[s["season"] for s in selections],
+            )
     for result in raw:
         if result["coverage_status"] == "UNKNOWN":
             dependencies["unresolved_dependency_surfaces"].append(result["surface"])
@@ -82,6 +92,7 @@ def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest)
         set(dependencies["unresolved_dependency_surfaces"])
     )
     global_codes = list(scope["diagnostics"])
+    global_codes.extend(evidence["investigation_diagnostics"])
     if any(c["coverage_status"] != "COMPLETE" for c in evidence["coverage"]):
         global_codes.append("EVIDENCE_SCOPE_INCOMPLETE")
     if sync["diagnostics"]:
@@ -167,6 +178,14 @@ def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest)
             )
         )
     counts = sync["counts"]
+    report_record_ids = set(external_records) | {
+        r["record_identity"] for r in evidence["records"].values()
+    }
+    require(
+        len(report_record_ids) <= MAX_REPORT_EVIDENCE_RECORDS
+        and len(evidence["records"]) <= MAX_REPORT_EVIDENCE_RECORDS,
+        "EVIDENCE_SCOPE_INCOMPLETE",
+    )
     report = normalize_json_value(
         dict(
             contract_version=DISCOVERY,
@@ -199,6 +218,13 @@ def discover(engine, *, source_id, selections, candidate_ids, evidence_manifest)
                 raw_identifier_surfaces=raw,
                 crosswalk_scope_complete=scope["complete"],
                 external_artifacts=evidence["coverage"],
+                external_investigation=dict(
+                    records_scanned=sum(c["records_inspected"] for c in evidence["coverage"]),
+                    matching_records=len(external_records),
+                    retained_records=len(report_record_ids),
+                    diagnostics=sorted(evidence["investigation_diagnostics"]),
+                    limits=sorted(evidence["investigation_limits"]),
+                ),
             ),
             evidence_inventory=dict(
                 external=dict(
