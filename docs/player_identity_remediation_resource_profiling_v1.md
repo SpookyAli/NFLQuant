@@ -1,8 +1,11 @@
 # Resource Profiling & Bottleneck Attribution V1 â€” PP-03 CP3.3b.8B.1
 
-Status: PROF-01.1 offline safety hardening of published PR #50. CRD-F012 and CRD-F013 remain **OPEN**.
-No operational apply, optimization, ingestion, schema change, external retrieval, or live
-profiling is part of this implementation gate. No new packages are required.
+Status: preserved PROF-02B baseline and PROF-03 detailed profile **ACCEPTED** after offline
+custody, lifecycle/resource and semantic verification on 2026-12-04. Primary CRD-F012 memory
+and CRD-F013 runtime bottlenecks are attributed; both findings remain **OPEN** for optimization.
+See [accepted measurements, archive inventory and findings](player_identity_remediation_resource_profiling_v1_results.md).
+This acceptance/publication gate is documentation only; no new live profiling, PostgreSQL
+query, optimization or operational apply was performed. No new packages are required.
 
 ## Provenance and custody
 
@@ -234,8 +237,10 @@ does not trigger discovery or satisfy these prerequisites.
    (including existing evidence assertions) â†’ compact report normalization â†’ existing
    discovery digest. Diagnostic validation/comparison/output follow outside that snapshot.
 
-Source inspection establishes this call graph and its materialization boundaries; it does
-**not** establish which boundary dominates time or memory.
+Source inspection establishes this call graph and its materialization boundaries. The
+separate accepted live results now attribute the primary observed memory peak to S09 depth
+materialization and runtime to PBP execute envelopes, with their measurement limitations.
+Source inspection alone did not establish those findings.
 
 | Stage | Measured boundary / limitation |
 | --- | --- |
@@ -341,9 +346,11 @@ claimed recomputed from missing data. Full report bodies are compared against th
 archive ignoring only `created_at`, with exact differing top-level and coverage surfaces.
 Selections/population/dispositions/counts/RAW diagnostics/safety are included in that equality.
 A difference is labeled `DATABASE_DRIFT_OR_INSTRUMENTATION_UNESTABLISHED`. It is never
-repaired or forced to match. Review before proceeding. A later same-current-state baseline
-versus profile comparison is also needed to attribute differences to instrumentation rather
-than historical drift. A match never authorizes operational apply.
+repaired or forced to match. Review before proceeding. The preserved baseline/profile reports
+now match each other and both historical reports,
+ignoring only `created_at`, as recorded in the results document. Performance differences
+between two runs remain observational, not an isolated instrumentation overhead estimate.
+A match never authorizes operational apply.
 
 ## Artifacts and completion
 
@@ -374,8 +381,10 @@ plans are not collected here and EXPLAIN ANALYZE is never automatic.
 ## PowerShell runbook
 
 Use the existing root venv and reviewed isolated worktree. These are separate operator batches;
-PROF-02/03/04 remain prepared instructions, **not executed in PROF-01.1**. A nonzero exit
-always stops progression, while exit 2 preserves the distinction of completed review-required
+PROF-02/03 were **not executed in PROF-01.1**; subsequently preserved live runs are now
+accepted in the results document. The commands below remain reference instructions, not
+execution authorization. PROF-04 is DEFERRED / NOT REQUIRED FOR CURRENT ATTRIBUTION.
+A nonzero exit always stops progression, while exit 2 preserves the distinction of completed review-required
 evidence. A zero exit is not operational authorization.
 
 ```powershell
@@ -417,7 +426,7 @@ $SelfTest = Join-Path $Worktree ('tmp\self-test-prof011-' + [guid]::NewGuid().To
 Assert-ProfilingGate -Code $LASTEXITCODE -Label 'PROF-01.1 synthetic acceptance'
 ```
 
-### PROF-02 â€” future baseline, not executed
+### PROF-02 — baseline reference procedure; preserved PROF-02B now accepted
 
 Prerequisites: reviewed PROF-01.1, explicit later live authorization, no unresolved lease,
 and operator-selected diagnostic limits. All five values below are required for live modes.
@@ -441,7 +450,7 @@ $Baseline = Join-Path $Worktree ('tmp\prof02-' + [guid]::NewGuid().ToString('N')
 Assert-ProfilingGate -Code $LASTEXITCODE -Label 'PROF-02'
 ```
 
-### PROF-03 â€” future detailed profile, not executed
+### PROF-03 — profile reference procedure; preserved run now accepted
 
 Prerequisites: reviewed completed baseline, resolved differences/stopping conditions,
 explicit authorization and confirmed limits. The accepted scope, SQL timeouts and PBP
@@ -454,7 +463,7 @@ $Profile = Join-Path $Worktree ('tmp\prof03-' + [guid]::NewGuid().ToString('N'))
 Assert-ProfilingGate -Code $LASTEXITCODE -Label 'PROF-03'
 ```
 
-### PROF-04 â€” future reviewed bounded diagnostic, not executed
+### PROF-04 — DEFERRED / NOT REQUIRED FOR CURRENT ATTRIBUTION
 
 Prerequisites: intact v1.1 profile receipt/artifacts, verified provenance/custody/resources/
 termination, semantic MATCH and explicit human review plus separate execution authorization.
@@ -471,13 +480,15 @@ $Targeted = Join-Path $Worktree ('tmp\prof04-' + [guid]::NewGuid().ToString('N')
 Assert-ProfilingGate -Code $LASTEXITCODE -Label 'PROF-04'
 ```
 
-## Hypotheses and decision boundary
+## Historical hypotheses and current decision boundary
 
 Source code retains complete pinned observations while selecting copied appearances, all
 canonical mapping/player inventories, deduplicated physical depth rows and compact crosswalks.
 The synchronization planner builds complete candidates/snapshots before compact discovery.
-Repeated normalization/serialization and keyset PBP SQL/driver/Python processing are possible
-contributors. Their time/memory contribution is **unverified**, not a bottleneck finding.
+Before the preserved live measurements, repeated normalization/serialization and keyset PBP
+SQL/driver/Python processing were possible contributors with **unverified** attribution.
+Those pre-measurement hypotheses are retained here as history. The results document now
+provides independent measurements, supported attribution and explicit limits.
 
 Historical reference only: discovery 344.874/344.388 seconds; process peak working sets
 8239.09/8244.72 MiB; RAW references 230.506 seconds. Historical PBP: 408647 versions,
@@ -485,7 +496,13 @@ Historical reference only: discovery 344.874/344.388 seconds; process peak worki
 cap 500000. Eight selected candidates, 17 appearances, all blocked, zero mutations.
 These are not current-state invariants, resource budgets, or proof of a memory leak.
 
-CRD-F012 root cause is **NOT ESTABLISHED**. CRD-F013 optimization is **NOT IMPLEMENTED**.
+The earlier PROF-01.1 gate did not establish CRD-F012 root cause. Accepted live measurements
+now support overlapping direct/reverse full depth materialization and retained representations
+as the primary memory bottleneck, without exact object-level attribution or a leak claim.
+PBP execute envelopes dominate measured runtime; they are not server CPU measurements.
+CRD-F012 and CRD-F013 optimizations remain **NOT IMPLEMENTED** and findings remain OPEN.
+Separate proposed workstreams are CP3.3b.8B.1-M (Discovery Memory Optimization) and
+CP3.3b.8B.1-P (Historical PBP Coverage Optimization), detailed in the results document.
 No index, streaming, representation, hashing or incremental inventory redesign is accepted
 here. Future changes require separate review and semantic/fingerprint equivalence evidence.
 Operational apply remains **NOT AUTHORIZED**. CP3.3b.8B.2 and 8C have not begun.
@@ -615,6 +632,7 @@ The hardening delta contains exactly these 16 files:
   `test_metrics.py`, `test_supervisor.py`; added `conftest.py`, `helper_lifecycle.py`,
   `test_completion_custody.py`, `test_windows_lifecycle.py`.
 
-Zero PostgreSQL connections, database mutations, production behavior changes, external
-evidence retrieval or live profiling were performed. CRD-F012/F013 remain OPEN; no
-optimization or operational apply was implemented. CP3.3b.8B.2 has not begun.
+During the historical PROF-01.1 gate, zero PostgreSQL connections, database mutations,
+production behavior changes, external evidence retrieval or live profiling were performed.
+Subsequent live runs are accepted separately in the results document. CRD-F012/F013 remain
+OPEN; no optimization or operational apply was implemented. CP3.3b.8B.2 has not begun.
