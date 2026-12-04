@@ -141,6 +141,7 @@ def _validate(report):
         "DEPENDENCY_FINGERPRINT_MISMATCH",
     )
     seen, appearances, appearance_versions = set(), set(), {}
+    appearance_grains = set()
     for candidate in sequence(report["candidates"]):
         exact(candidate, CANDIDATE_FIELDS)
         gsis = string(candidate["pending_gsis_id"])
@@ -198,6 +199,9 @@ def _validate(report):
             check(
                 dict(season=ref["season"], ingestion_run_id=ref["ingestion_run_id"]) in selections
             )
+            grain = ref["season"], ref["ingestion_run_id"], ref["source_game_id"], gsis
+            check(grain not in appearance_grains, "DUPLICATE_SOURCE_APPEARANCE")
+            appearance_grains.add(grain)
             key = ref["raw_player_stats_id"], ref["ingestion_run_id"]
             check(key not in appearances)
             appearances.add(key)

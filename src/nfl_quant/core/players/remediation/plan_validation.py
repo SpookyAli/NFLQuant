@@ -88,6 +88,7 @@ def validate_plan(plan, discovery=None):
                 and candidate["operationally_authorized"] is False
             )
             _validate_candidate(candidate, report)
+        _validate_batch_preservation(plan, report)
         same(plan["diagnostics"], dict(discovery=report["diagnostics"], planner=conflicts))
         _validate_totals(plan, report)
         return deepcopy(plan)
@@ -199,11 +200,40 @@ def _validate_candidate(candidate, report):
             transferred_alias_identity=None
             if transfer is None
             else {k: v for k, v in transfer.items() if k != "player_id"},
-            unaffected_alias_refs=sorted(
-                a["player_external_id"]
-                for a in inventory["aliases"]
-                if a["player_external_id"] not in candidate["relevant_aliases"]
-            ),
+            transferred_alias_expected_owner=None
+            if transfer is None
+            else dict(kind="existing_player", player_id=transfer["player_id"]),
+            batch_preservation_reference="batch_preservation",
+        ),
+    )
+
+
+def _validate_batch_preservation(plan, report):
+    # Candidate operations have already passed independent symbolic replay. Derive
+    # the partition here, without using the builder or supplied preservation lists.
+    inventory = report["evidence_inventory"]
+    aliases = {a["player_external_id"]: a for a in inventory["aliases"]}
+    transfers = {}
+    for candidate in plan["candidates"]:
+        for operation in candidate["proposed_operations"]:
+            if operation["operation"] != "TRANSFER_ESPN_ALIAS":
+                continue
+            check(candidate["action"] == "SPLIT_MISLINKED_IDENTITY", "INVALID_PLAN")
+            alias = operation["expected_alias"]
+            key = alias["player_external_id"]
+            check(
+                key in aliases and key not in transfers and alias["namespace"] == "espn",
+                "INVALID_PLAN",
+            )
+            same(alias, aliases[key])
+            transfers[key] = dict(expected_alias=alias, destination=operation["destination"])
+    unchanged = [a for key, a in aliases.items() if key not in transfers]
+    same(
+        plan["batch_preservation"],
+        dict(
+            existing_player_rows=ordered(inventory["players"]),
+            unchanged_alias_rows=ordered(unchanged),
+            transferred_alias_rows=ordered(list(transfers.values())),
         ),
     )
 

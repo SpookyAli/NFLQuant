@@ -95,7 +95,7 @@ PLAN_FIELDS = (
     "discovery_fingerprint source_id selections candidate_filter source_snapshot_fingerprint "
     "external_evidence_fingerprint identity_state_fingerprint dependency_fingerprint scope_counts "
     "counts candidates diagnostics expected_mutation_counts integrity_verification safety "
-    "created_at plan_fingerprint discovery_binding batch_status"
+    "created_at plan_fingerprint discovery_binding batch_status batch_preservation"
 )
 PLAN_CANDIDATE_FIELDS = (
     "pending_gsis_id affected_rows source_appearance_refs discovery_state discovery_disposition "

@@ -38,9 +38,21 @@ def rehash(report, *, identity=False, dependency=False):
 def integrated_report(tmp_path, scenario="attachment", *, appearances=1, subset=False):
     engine = CoverageEngine()
     rows = [raw(A, index=i + 1) for i in range(appearances)]
-    multiple = scenario in {"independent", "mixed", "shared", "two_splits"}
+    multiple = scenario in {
+        "independent",
+        "mixed",
+        "shared",
+        "two_splits",
+        "attach_split",
+        "mixed_split",
+        "shared_splits",
+        "same_game",
+    }
     if multiple:
-        rows.append(raw(B, index=appearances + 1))
+        second = raw(B, index=1 if scenario == "same_game" else appearances + 1)
+        if scenario == "same_game":
+            second["raw_player_stats_id"] += appearances + 1
+        rows.append(second)
     engine.inputs = data(rows)
     engine.inputs["players"] = [7]
     engine.inputs["mappings"] = [alias("espn", "123")]
@@ -66,15 +78,16 @@ def integrated_report(tmp_path, scenario="attachment", *, appearances=1, subset=
             ],
         )
     elif multiple:
-        if scenario != "shared":
+        if scenario not in {"shared", "shared_splits"}:
             engine.inputs["players"].append(8)
-        engine.inputs["mappings"].append(alias("espn", "456", 7 if scenario == "shared" else 8, 2))
-        if scenario == "two_splits":
+        second_owner = 7 if scenario in {"shared", "shared_splits"} else 8
+        engine.inputs["mappings"].append(alias("espn", "456", second_owner, 2))
+        if scenario in {"two_splits", "attach_split", "mixed_split", "shared_splits"}:
             from .test_evidence_semantics import correction
 
-            engine.inputs["mappings"].extend(
-                [alias("gsis", "legacy", 7, 3), alias("gsis", "legacy-second", 8, 4)]
-            )
+            if scenario in {"two_splits", "shared_splits"}:
+                engine.inputs["mappings"].append(alias("gsis", "legacy", 7, 3))
+            engine.inputs["mappings"].append(alias("gsis", "legacy-second", second_owner, 4))
             records = [
                 dict(gsis_id=A, espn_id="123"),
                 correction(),
@@ -104,6 +117,8 @@ def integrated_report(tmp_path, scenario="attachment", *, appearances=1, subset=
                             gsis=[gid] if kind == "ESPN_OWNERSHIP" else [gid, legacy], espn=[espn]
                         ),
                     )
+                    if scenario == "mixed_split" and n == 0 and kind == "ESPN_OWNERSHIP":
+                        claim["review_status"] = "incomplete"
                     claim["evidence_refs"][0].update(
                         record_locator=f"/{index}",
                         selected_fields=records[index],

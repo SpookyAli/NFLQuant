@@ -94,7 +94,7 @@ unselected RAW records are absent and are not falsely revalidated.
 | --- | --- |
 | pending_gsis_id | Nonblank exact string; a malformed new GSIS is permitted only as BLOCK with INVALID_IDENTIFIER |
 | affected_rows | Positive integer, exactly the number of source_appearance_refs |
-| source_appearance_refs | Array of exact `{raw_player_stats_id, ingestion_run_id, source_record_hash, source_game_id, season, week, observed_at}` objects; positive IDs/week, SHA hash, nonblank game and aware clock; season/run in selections; observation memberships unique across candidates |
+| source_appearance_refs | Array of exact `{raw_player_stats_id, ingestion_run_id, source_record_hash, source_game_id, season, week, observed_at}` objects; positive IDs/week, SHA hash, nonblank game and aware clock; season/run in selections; observation memberships and selected appearance grains unique as defined below |
 | investigated_identifiers | Exact `{gsis: [strings], espn: [strings]}` with distinct values; includes pending GSIS |
 | canonical_ownership, relevant_aliases | Distinct positive player and alias IDs resolving to inventories |
 | crosswalk_evidence, external_evidence_refs, external_identity_record_refs | Distinct SHA references resolving to their corresponding inventories |
@@ -114,6 +114,17 @@ data, never zero dependencies. Missing/dangling inventories cannot be safely
 planned and are rejected rather than weakened into positive proposals.
 Dangling references, duplicate candidates, incompatible inventory ownership,
 incorrect primitive types and impossible counts are validation errors.
+
+CRD-F016 additionally requires one selected appearance at
+`(season, ingestion_run_id, source_game_id, pending_gsis_id)`. Different RAW IDs
+cannot manufacture multiple appearances at that grain, even with consistently
+adjusted counts and a correctly recomputed discovery fingerprint. Duplicate
+grains raise DUPLICATE_SOURCE_APPEARANCE; rows are never silently dropped or
+affected-row counts rewritten. The existing `(raw_player_stats_id, ingestion_run_id)`
+membership uniqueness and immutable-version provenance checks remain in force.
+Distinct games, distinct players within a game and valid multiple-season
+selections remain representable. This checks retained compact appearances only;
+it does not reverify complete RAW membership or original source hashes.
 
 ### Compact evidence inventory
 
@@ -157,6 +168,28 @@ players. No full synchronization snapshot is embedded.
   the retained fields. Record types are IDENTIFIER_PAIR/CORRECTION/IDENTITY_REVIEW.
   A compact projection cannot upgrade an unsupported original record. Full record
   bytes/fingerprints are referenced, not reconstructed from partial projections.
+
+CRD-F015 checks physical record identity separately from digest-keyed record
+identity. A physical external location is exactly
+`(artifact_sha256, media_type, canonical_record_locator)`: the accepted positive
+integer CSV data-record ordinal, or accepted empty/escaped JSON pointer. Existing
+locator validation and record-identity hashing semantics are unchanged. Every
+representation of that location must have one complete record fingerprint and
+the same retained mandatory identity projection, including assertion states and
+support status. Conflicts raise PHYSICAL_EVIDENCE_CONFLICT, even when individual
+record identities, reference digests, discovery and plan hashes are all correct.
+Original bytes are not reconstructed from compact projections.
+
+Repeated claims and multiple manifest artifact IDs may reference the same
+physical record. Immutable content aliases do not create independent evidence.
+Different physical locators may contain identical content, but the existing split
+requirements for distinct record identities AND distinct complete-record
+fingerprints still apply. No factual independence or authenticity is inferred.
+For depth-chart crosswalks, `(era, raw_depth_chart_id)` identifies one exact
+immutable retained record, including hash, identifiers, ingestion provenance,
+partition and clocks. Conflicting representations raise
+PHYSICAL_CROSSWALK_CONFLICT. Weekly and snapshot records with equal numeric IDs
+remain separate physical namespaces. No RAW/source hashing algorithm changes.
 
 ### Coverage and dependency objects
 
@@ -271,7 +304,7 @@ discovery_fingerprint, source_id, selections, candidate_filter,
 source_snapshot_fingerprint, external_evidence_fingerprint, identity_state_fingerprint,
 dependency_fingerprint, scope_counts, counts, candidates, diagnostics,
 expected_mutation_counts, integrity_verification, safety, created_at,
-plan_fingerprint, discovery_binding and batch_status. All are required and non-null
+plan_fingerprint, discovery_binding, batch_status and batch_preservation. All are required and non-null
 except specifically nullable candidate state fields. Discovery-related types are
 as above. The exact compact discovery companion is embedded in discovery_binding
 without its incidental created_at; every plan reference remains resolvable without
@@ -285,13 +318,47 @@ discovery_blockers. They add action, expected_before, expected_after,
 proposed_operations, expected_mutation_counts, preservation_requirements and
 planner_blockers. requires_operator_review is true and operationally_authorized
 false. All candidate keys are required; only BLOCK's expected_after, absent
-pending ownership and absent transferred_alias_identity are null.
+pending ownership, absent transferred_alias_identity and absent
+transferred_alias_expected_owner are null.
 
 Preservation requirements bind exact existing_player_rows, unchanged_alias_rows,
 historical_gsis_aliases, transferred_alias_identity (the exact transfer identity
-without its mutable owner, or null), and unaffected_alias_refs resolving through
-the companion. All unrelated ownership must also be preserved during any future
-authorized apply; offline scope is not a complete current database inventory.
+without its mutable owner, or null), transferred_alias_expected_owner (the exact
+previous existing-player reference, or null), and
+batch_preservation_reference=`"batch_preservation"`. These describe only local
+preservation and link to the single batch inventory. The former per-candidate
+unaffected_alias_refs field is removed: an alias outside one candidate's scope
+may legitimately transfer under another independent split in the same batch.
+
+CRD-F014 defines one required batch_preservation object with exactly:
+
+| Key | Required type and semantics |
+| --- | --- |
+| existing_player_rows | Canonically ordered array of every exact existing `{player_id, created_at}` row in the recorded inventory; all remain preserved |
+| unchanged_alias_rows | Canonically ordered exact existing alias rows, including player_id and creation clock, whose ownership must remain unchanged |
+| transferred_alias_rows | Canonically ordered array of `{expected_alias, destination}`; expected_alias is the complete exact previous ESPN alias row and destination is its candidate-bound symbolic new owner |
+
+The builder derives the partition from final proposed operations after conflict
+handling. The independent validator first validates/replays every candidate's
+operations, then derives the complete expected batch inventory directly from the
+embedded discovery and those validated final TRANSFER_ESPN_ALIAS operations,
+without calling the builder or trusting submitted preservation populations.
+Every recorded alias belongs to exactly one of unchanged/transferred; populations
+are disjoint and exhaust the recorded inventory. No BLOCK, routed or NO_OP
+candidate contributes a transfer. Historical GSIS ownership is never transferred.
+Missing, overlapping, unknown, duplicated or operation-inconsistent preservation
+entries, or missing existing players, raise INVALID_PLAN even after correct
+rehashing. Candidate processing order does not change preservation populations.
+Discovery still binds array order in its own fingerprint; that algorithm is not
+rewritten to force plan equality for differently hashed discovery inputs.
+
+This is a bounded clarification of the unpublished Planner V1 output schema;
+contract/planner identifiers remain V1. Older unpublished plans without the new
+fields are rejected and must be regenerated from accepted discovery. New fields
+participate fully in plan_fingerprint. Discovery report schemas and all discovery
+fingerprint algorithms remain unchanged. All unrelated database ownership outside
+this scoped offline inventory must independently be preserved by any future
+authorized apply.
 
 Expected mutation counts have exactly canonical_players_created,
 gsis_links_inserted, espn_ownership_transfers, canonical_players_deleted,
@@ -385,8 +452,12 @@ formal operational performance acceptance budget or changes to Discovery V1 limi
 All nine files in the supplied cp3363 archive inventory were checksum-verified.
 Both archived discovery reports were planned independently, without rerunning
 discovery, scanning RAW data or retrieving original external evidence. Their
-96,441-byte report inputs yielded equal semantic plans and fingerprint
-`90c627f04fbde5951f6ddba2178c27a97ffcd925eb99130f8a6c29d91a4e1615`.
+96,441-byte report inputs yielded equal semantic plans and the CP3.3b.7.1 fingerprint
+`1e6eda171563143fae45d7c607d005247fbde6b87b715703d569a0e3be4e1851`.
+The previous unpublished fingerprint
+`90c627f04fbde5951f6ddba2178c27a97ffcd925eb99130f8a6c29d91a4e1615`
+is superseded because the new preservation fields are semantic, not excluded
+from hashing. All five original discovery fingerprints remain unchanged.
 
 Reconciliation: 45,782 source rows = 45,714 mapped identified + 17 unmapped
 identified + 51 anonymous; 8 pending GSIS and 132 signed-zero compatibility rows.
@@ -400,9 +471,9 @@ versions/plays, seven RAW surfaces and the recorded bounded PostgreSQL proof.
 Those are archive references, not production constants or new live validation.
 
 A fresh Windows process with database/network/PlayerStore tripwires measured
-0.052319 seconds for loading, planning, validation and saving both archived runs
-(excluding interpreter/import startup); serialized plan sizes were 127,283 bytes
-each. Process peak working set including imports was 111.918 MiB. These are
+0.053549 seconds for loading, planning, validation and saving both archived runs
+(excluding interpreter/import startup); serialized plan sizes were 128,024 bytes
+each. Process peak working set including imports was 112.871 MiB. These are
 observations on this machine, not a formal resource acceptance budget. New local
 acceptance outputs reside under ignored worktree tmp/, not in the operational
 archive or the commit. Archive content is rechecked after acceptance.
@@ -421,7 +492,7 @@ unknown coverage, malicious rehashes, conflicts, scalar/schema errors, dangling
 references, PBP reconciliation, CLI argument rejection and exclusive persistence.
 Database/network/PlayerStore tripwires verify offline behavior.
 
-Final offline gate (166 added planner regression cases):
+Original CP3.3b.7 offline gate (166 added planner regression cases; retained):
 
 | Check | Result |
 | --- | --- |
@@ -443,6 +514,43 @@ INVALID_DISCOVERY, DISCOVERY_FINGERPRINT_MISMATCH, IDENTITY_FINGERPRINT_MISMATCH
 DEPENDENCY_FINGERPRINT_MISMATCH, INVALID_PLAN, PLAN_FINGERPRINT_MISMATCH,
 PLANNER_INPUT_LIMIT, PLANNER_INPUT_INVALID, PLANNER_OUTPUT_ALREADY_EXISTS and
 PLANNER_OUTPUT_NOT_SAVED. Failure codes are distinct from valid blocked plans.
+
+### CP3.3b.7.1 final contract consistency gate
+
+Added 41 regressions: 20 batch-preservation cases, 15 physical-evidence cases and
+6 selected-appearance cases. They include independent splits/attachments, mixed
+and conflicting batches, correctly rehashed preservation tampering, reused
+physical locations with conflicting fingerprints/projections, legitimate claim
+and artifact-ID reuse, era-separated crosswalk IDs, duplicate appearance grains
+with adjusted counts, distinct games/players and multiple-season selections.
+The prior immutable source-version and observation-membership rejection tests
+remain unchanged and passing. Physical/appearance inconsistencies are structural
+validation errors, not positive dispositions downgraded or silently repaired.
+
+| Check | Result |
+| --- | --- |
+| New focused consistency tests | 41 passed |
+| Remediation pytest | 435 passed in 11.46s |
+| Synchronization pytest | 104 passed in 0.65s |
+| NFLverse ingestion pytest | 189 passed in 0.66s |
+| Full pytest | 3,722 passed in 43.15s |
+| Ruff check . | All checks passed |
+| Focused Ruff format --check | 9 changed Python files formatted |
+| Planner CLI help / unsupported --apply | Exit 0 / rejected with exit 2 |
+| Git diff --check | Passed |
+| Archived negative acceptance | Both runs: 8 BLOCK, 17 appearances, zero mutation delta; equal semantic plans and new fingerprint |
+| Archive custody | All 9 original checksums verified before and after acceptance |
+
+New structural failure codes are PHYSICAL_EVIDENCE_CONFLICT,
+PHYSICAL_CROSSWALK_CONFLICT and DUPLICATE_SOURCE_APPEARANCE. Inconsistent batch
+preservation uses INVALID_PLAN. Correct rehashing does not waive these checks.
+All existing input, candidate, node/depth and expansion resource bounds remain
+unchanged. The global preservation inventory is stored once; complete global
+unaffected populations are no longer repeated per candidate. F012/F013 remain
+open and are not addressed by this correction. Original draft, staging and stash
+remain untouched. No approval, apply, database/network access or CP3.3b.8 work is
+introduced; original evidence bytes, authenticity, factual independence, complete
+RAW membership and current database ownership remain unverified offline.
 
 PostgreSQL
 transactional integration is **NOT EXECUTED** and outside CP3.3b.7. This checkpoint

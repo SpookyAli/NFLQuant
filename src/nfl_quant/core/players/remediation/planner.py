@@ -173,11 +173,10 @@ def _candidate(report, original, action, blockers):
             transferred_alias_identity=None
             if transfer is None
             else {k: v for k, v in transfer.items() if k != "player_id"},
-            unaffected_alias_refs=sorted(
-                a["player_external_id"]
-                for a in inventory["aliases"]
-                if a["player_external_id"] not in original["relevant_aliases"]
-            ),
+            transferred_alias_expected_owner=None
+            if transfer is None
+            else existing(transfer["player_id"]),
+            batch_preservation_reference="batch_preservation",
         ),
         discovery_blockers=deepcopy(original["blocking_reason_codes"]),
         planner_blockers=blockers,
@@ -223,6 +222,33 @@ def summary(report, candidates):
     )
 
 
+def batch_preservation(report, candidates):
+    """Partition recorded ownership once, after conflict handling fixes final operations."""
+    transfers = [
+        operation
+        for candidate in candidates
+        for operation in candidate["proposed_operations"]
+        if operation["operation"] == "TRANSFER_ESPN_ALIAS"
+    ]
+    transferred_ids = {op["expected_alias"]["player_external_id"] for op in transfers}
+    return dict(
+        existing_player_rows=ordered(report["evidence_inventory"]["players"]),
+        unchanged_alias_rows=ordered(
+            [
+                a
+                for a in report["evidence_inventory"]["aliases"]
+                if a["player_external_id"] not in transferred_ids
+            ]
+        ),
+        transferred_alias_rows=ordered(
+            [
+                dict(expected_alias=op["expected_alias"], destination=op["destination"])
+                for op in transfers
+            ]
+        ),
+    )
+
+
 def build_plan(discovery, *, created_at=None):
     """Deterministic transformation; the caller may supply an incidental creation clock."""
     report = validate_discovery(discovery)
@@ -245,6 +271,7 @@ def build_plan(discovery, *, created_at=None):
         candidates=candidates,
         diagnostics=dict(discovery=deepcopy(report["diagnostics"]), planner=conflicts),
         expected_mutation_counts=delta,
+        batch_preservation=batch_preservation(report, candidates),
         integrity_verification=deepcopy(INTEGRITY),
         safety=dict(SAFETY),
         created_at=stamp(report["created_at"] if created_at is None else created_at),

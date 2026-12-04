@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from .contracts import DiscoveryError, digest, validate_manifest
+from .contracts import DiscoveryError, canonical_json, digest, validate_manifest
 from .evidence import (
     ASSERTION_FIELDS,
     IDENTITY_FIELDS,
@@ -31,12 +31,19 @@ def evidence_checked(report):
         sha(artifact["sha256"])
         stamp(artifact["retrieved_at_utc"])
     check(type(inventory["identity_records"]) is dict)
+    physical_records = {}
     for key, record in inventory["identity_records"].items():
         sha(key)
         exact(record, "artifact_sha256 record_locator record_fingerprint identity_projection")
         sha(record["artifact_sha256"])
         sha(record["record_fingerprint"])
         matches = [a for a in artifacts.values() if a["sha256"] == record["artifact_sha256"]]
+        matches = [
+            a
+            for a in matches
+            if (a["media_type"] == "text/csv" and type(record["record_locator"]) is int)
+            or (a["media_type"] == "application/json" and type(record["record_locator"]) is str)
+        ]
         check(bool(matches))
         check(any(_identity(record, a) == key for a in matches))
         projection = record["identity_projection"]
@@ -52,6 +59,12 @@ def evidence_checked(report):
         # A hidden nonidentity complex field can make original coverage unsupported.
         # Its absence from a compact projection must never upgrade that assertion.
         check(not projection["supported"] or expected["supported"])
+        _physical_consistency(
+            physical_records,
+            (record["artifact_sha256"], matches[0]["media_type"], record["record_locator"]),
+            dict(record_fingerprint=record["record_fingerprint"], identity_projection=projection),
+            "PHYSICAL_EVIDENCE_CONFLICT",
+        )
     check(type(inventory["records"]) is dict)
     for key, entry in inventory["records"].items():
         sha(key)
@@ -110,6 +123,7 @@ def evidence_checked(report):
             for value in values:
                 index.setdefault((namespace, value), set()).add(key)
     check(type(inventory["crosswalk"]) is dict)
+    physical_crosswalk = {}
     for key, record in inventory["crosswalk"].items():
         sha(key)
         exact(
@@ -128,6 +142,12 @@ def evidence_checked(report):
                 string(record[name])
         if record["espn_id"] is not None:
             ids(dict(gsis=[], espn=[record["espn_id"]]))
+        _physical_consistency(
+            physical_crosswalk,
+            (record["era"], record["raw_depth_chart_id"]),
+            record,
+            "PHYSICAL_CROSSWALK_CONFLICT",
+        )
     return dict(
         manifest=manifest,
         records=inventory["records"],
@@ -137,6 +157,12 @@ def evidence_checked(report):
         investigation_limits=set(report["coverage"]["external_investigation"]["limits"]),
         investigation_diagnostics=set(report["coverage"]["external_investigation"]["diagnostics"]),
     )
+
+
+def _physical_consistency(inventory, location, value, code):
+    semantic = canonical_json(value)
+    check(location not in inventory or inventory[location] == semantic, code)
+    inventory[location] = semantic
 
 
 def _identity(record, artifact):
