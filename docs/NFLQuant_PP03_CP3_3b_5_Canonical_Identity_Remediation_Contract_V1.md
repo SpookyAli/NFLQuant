@@ -1,13 +1,13 @@
 # NFLQuant — PP-03 CP3.3b.5: Canonical Identity Remediation Contract V1
 
-**Document status:** Reconciled for CP3.3b.7 — subject to final operator review
-**Implementation status:** Discovery V1 accepted; offline Planner V1 implemented; approval and transactional apply not implemented
+**Document status:** Reconciled for CP3.3b.8A — subject to final operator review
+**Implementation status:** Discovery/Planner V1 accepted; offline Approval V1 implemented; operator authentication and transactional apply not implemented
 **Operational status:** Not authorized
 **Contract identifier:** `player_identity_remediation_v1`
 **Resolver identifier:** `player_identity_remediation_resolver_v1`
 **Architecture:** Canonical Identity Management — L0 to L1 prerequisite
-**Repository baseline:** main after merged PR #47; original draft referenced PR #45
-**Baseline commit:** `9c2489758e5e804b6ea9a837a7f3ed4aa8e3d5a8` (original draft: `b0e96603cf0e8b8932310b7c654dc4e77bee9e90`)
+**Repository baseline:** main after merged PR #48; earlier checkpoint baselines retained below
+**Baseline commit:** `62435ebf747eb0d7b0b64dcae7f287bc1c11ab40` (planner baseline: `9c2489758e5e804b6ea9a837a7f3ed4aa8e3d5a8`; original draft: `b0e96603cf0e8b8932310b7c654dc4e77bee9e90`)
 **Database baseline:** Alembic `8ea40b1635c2`
 
 ---
@@ -22,10 +22,11 @@ its staged version remains empty. It was read explicitly as UTF-8. This copy
 normalizes line endings only. Neither this reconciliation nor successful offline
 planning constitutes operational acceptance, approval or authority to apply.
 
-The original design describes the complete eventual workflow. Its approval,
+The original design describes the complete eventual workflow. CP3.3b.8A adds
+strict offline review sealing/validation only. Operator authentication,
 transaction, concurrency, audit, replay and post-apply requirements remain
-mandatory future obligations, not CP3.3b.7 implementation claims. No partial
-mutation service or approval processor is introduced. CP3.3b.8 is not started.
+mandatory future obligations, not offline implementation claims. No partial
+mutation service is introduced. CP3.3b.8B and CP3.3b.8C are not started.
 
 Every substantive reconciliation decision is recorded below:
 
@@ -46,11 +47,14 @@ Every substantive reconciliation decision is recorded below:
 | R13 Batch preservation (CP3.3b.7.1 / F014) | Final validated operations define one batch-wide partition of all recorded aliases into unchanged ownership and exact ESPN transfers, with all existing recorded players preserved. Candidate preservation remains local, with a global-inventory reference and explicit previous transfer owner. No per-candidate global unaffected list may contradict an independent split. This clarifies the unpublished output schema; all new fields are fingerprinted. Future apply must also preserve ownership outside the recorded scope. |
 | R14 Physical evidence (F015) | Artifact hash, media type and canonical record locator identify one immutable physical evidence record with one full-record fingerprint and compatible mandatory projection. Different artifact IDs cannot manufacture independence. Era/raw depth-chart ID identifies one retained crosswalk record. Conflicting representations are rejected even after correct rehashing. Original bytes, provider authenticity and factual independence are not inferred. Existing distinct-record/full-fingerprint requirements remain mandatory. |
 | R15 Selected appearance grain (F016) | Retained selected appearances must be unique at season/run/game/pending-GSIS grain, in addition to existing observation-membership and immutable-version checks. Duplicate RAW IDs are not the only invalid duplication; structurally inconsistent appearances are rejected without adjusting counts or claiming complete RAW membership verification. Discovery producer schemas, behavior, hashes and synchronization semantics remain unchanged. |
+| R16 Offline approval (CP3.3b.8A) | Explicitly authored complete review decisions bind the exact semantically validated merged plan, candidates, operations, evidence and batch preservation. Sealing only validates, orders decisions and adds the approval fingerprint; reviewed_at is supplied and semantic. Action-specific true acknowledgements cannot waive blockers. Reject/defer and non-mutating acknowledgements are valid review data without an executable subset. Complete-batch review eligibility is offline consistency, not authenticated approval, factual ownership or operational authorization. Section 13's earlier illustrative schema is explicitly superseded by the strict contract linked below; ID-08 and all future apply/audit/replay obligations remain mandatory. |
 
 Exact implemented input/output schemas, diagnostics, validation, offline acceptance
 and resource measurements are in [Planner V1](player_identity_remediation_planner_v1.md).
-Sections 13–18, 24 and 26 below remain future approval/apply requirements unless
-explicitly described as already accepted read-only discovery behavior.
+The exact offline review schema is in
+[Approval V1](player_identity_remediation_approval_v1.md). Sections 14–18, 24 and
+26 below remain future operational apply requirements. Section 13 is reconciled
+with CP3.3b.8A below; integrity checks do not establish actual operator authority.
 
 ## 1. Objective
 
@@ -698,7 +702,24 @@ To apply a smaller eligible subset, produce a separately fingerprinted plan for 
 
 ### 13.1. Illustrative approval structure
 
-The following is a synthetic structural example only. It is not an operational approval.
+The following is the recovered CP3.3b.5 synthetic schema sketch, retained as
+historical design context only. It is **not accepted CP3.3b.8A input** and is not
+an operational approval. The implemented strict schema is documented in
+[Approval V1](player_identity_remediation_approval_v1.md): root review_reference
+and explicit reviewed_at replace the old review_id convention; each candidate
+has review_reference/review_basis rather than evidence_basis, full candidate and
+preservation digests, exact before-state/operations/reference bindings and a
+strict risk_acknowledgements object. All root fields and every selected decision
+are mandatory. The four decision values are approve, acknowledge, reject and
+defer under the exact action matrix. The old illustrative ownership-ID shortcuts
+below are not a substitute for those bindings.
+
+Sealing generates no decision, provenance, timestamp or acknowledgement. Only
+explicit approve decisions for valid attachment/split proposals can contribute
+to complete-batch review eligibility. Acknowledging BLOCK/NO_OP/routing remains
+non-mutating; rejection/deferral cannot authorize a subset. Every artifact retains
+explicit nonauthorization. Offline consistency alone does not fulfill ID-08's
+future authenticated and individually authorized operational approval requirement.
 
 ```json
 {
@@ -1073,7 +1094,10 @@ Existing source validation, hashing, identity locking and audit helpers must be 
 The combined CLI described below is a future specification. Current commands are
 `discover_player_identity_remediation.py` (accepted protected read-only discovery)
 and `plan_player_identity_remediation.py` (offline local JSON only). No apply or
-approval interface is implemented by CP3.3b.7.
+approval interface is implemented by CP3.3b.7. CP3.3b.8A adds the separate
+`validate_player_identity_remediation_approval.py` seal/validate CLI, consuming
+only local plan and explicitly authored/sealed review JSON. It has no database,
+apply, force, approve-all or subset interface and confers no operational authority.
 
 The proposed CLI defaults to read-only preflight.
 
