@@ -84,6 +84,12 @@ def test_invalid_limits(values):
         Limits(*values)
 
 
+@pytest.mark.parametrize("startup", [0, -1, True, float("inf"), float("nan")])
+def test_invalid_startup_timeout_is_rejected(startup):
+    with pytest.raises(DiagnosticError):
+        Limits(10, 1, 1, 10, startup_seconds=startup)
+
+
 def test_budgets_distinguish_private_working_set_and_available_floor():
     limits = Limits(10, 1, 1, 10)
     sample = dict(working_set_bytes=10, private_bytes=20, available_physical_bytes=2**30)

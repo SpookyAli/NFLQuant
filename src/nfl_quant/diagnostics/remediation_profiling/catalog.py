@@ -3,6 +3,10 @@
 ACCEPTED_HEAD = "4230e8b8951eacb5a83828c17a6637d44c2231a0"
 MERGED_BASE = "cf8e41d3872ba7303f0676462ee44b21809c644c"
 SCHEMA_REFERENCE = "8ea40b1635c2"
+# Inventory identity recorded by accepted PROF-01 / PR #50; not a newly trusted inventory.
+HISTORICAL_ARCHIVE_INVENTORY_SHA256 = (
+    "545dc63bc46a242473d10c84f30a15ff7153d5ea6827211e31e4a41e283ce83a"
+)
 
 # No diagnostic copy of the resolver. Unobservable internals remain explicitly combined.
 STAGES = {

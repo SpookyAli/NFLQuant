@@ -11,12 +11,19 @@ from .artifacts import DiagnosticError
 MIB = 1024 * 1024
 
 
+class ResourceGateFailure(DiagnosticError):
+    def __init__(self, code, violations, observation):
+        super().__init__(code)
+        self.violations, self.observation = violations, observation
+
+
 @dataclass(frozen=True)
 class Limits:
     wall_seconds: float
     process_mib: float
     available_mib: float
     sample_ms: float
+    startup_seconds: float = 10
 
     def __post_init__(self):
         values = asdict(self)
@@ -28,15 +35,23 @@ class Limits:
             raise DiagnosticError("INVALID_SAMPLING_CONFIGURATION")
 
     def violation(self, elapsed, sample):
+        found = self.violations(elapsed, sample)
+        return found[0] if found else None
+
+    def violations(self, elapsed, sample):
+        found = []
         if elapsed >= self.wall_seconds:
-            return "WALL_BUDGET"
+            found.append("WALL_BUDGET")
         if sample["working_set_bytes"] >= self.process_mib * MIB:
-            return "PROCESS_MEMORY_BUDGET"
+            found.append("PROCESS_MEMORY_BUDGET")
+        if sample.get("lifetime_peak_working_set_bytes", 0) >= self.process_mib * MIB:
+            found.append("NATIVE_PEAK_MEMORY_BUDGET")
         if sample["private_bytes"] >= self.process_mib * MIB:
-            return "PROCESS_MEMORY_BUDGET"
+            if "PROCESS_MEMORY_BUDGET" not in found:
+                found.append("PROCESS_MEMORY_BUDGET")
         if sample["available_physical_bytes"] < self.available_mib * MIB:
-            return "AVAILABLE_MEMORY_FLOOR"
-        return None
+            found.append("AVAILABLE_MEMORY_FLOOR")
+        return found
 
 
 class Counters(ctypes.Structure):
@@ -129,6 +144,12 @@ class WindowsProcess:
 
     def terminated(self):
         return self.kernel.WaitForSingleObject(self.handle, 0) == 0
+
+    def wait_terminated(self, timeout_seconds=5):
+        result = self.kernel.WaitForSingleObject(self.handle, int(timeout_seconds * 1000))
+        if result not in (0, 258):
+            raise DiagnosticError("WORKER_TERMINATION_UNVERIFIED")
+        return result == 0
 
     def terminate(self):
         if self.kernel.WaitForSingleObject(self.handle, 0) != 0:

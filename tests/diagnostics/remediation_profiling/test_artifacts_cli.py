@@ -14,38 +14,10 @@ from nfl_quant.diagnostics.remediation_profiling.artifacts import (
     read_json,
     write_json,
 )
-from nfl_quant.diagnostics.remediation_profiling.catalog import MANIFEST, REPORTS
 from nfl_quant.diagnostics.remediation_profiling.safety import no_database
 from nfl_quant.diagnostics.remediation_profiling.sql import SafetyViolation
-from nfl_quant.diagnostics.remediation_profiling.synthetic import SyntheticEngine, evidence, run
 
 REPO = Path(__file__).resolve().parents[3]
-
-
-@pytest.fixture
-def custody(tmp_path):
-    root = tmp_path / "archive"
-    root.mkdir()
-    fixture = tmp_path / "fixture"
-    fixture.mkdir()
-    with no_database():
-        report = run(SyntheticEngine(), evidence(fixture))
-    names = [MANIFEST, *REPORTS, *(f"other-{i}.json" for i in range(6))]
-    entries = []
-    for name in names:
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_json(path, report if name in REPORTS else dict(synthetic=True))
-        entries.append(
-            dict(
-                Target=str(path),
-                Source="NOT_READ",
-                Bytes=path.stat().st_size,
-                SHA256=checksum(path).upper(),
-            )
-        )
-    write_json(root / "archive_inventory.json", entries)
-    return root
 
 
 def test_nine_checksums_reports_and_archive_preservation(custody):
@@ -63,13 +35,14 @@ def test_archive_tampering_is_rejected(custody):
         archive(custody)
 
 
-def test_archive_target_escape_is_rejected(custody, tmp_path):
+def test_archive_target_escape_is_rejected(custody, tmp_path, monkeypatch):
     path = custody / "archive_inventory.json"
     entries = read_json(path)
     outside = tmp_path / "outside.json"
     outside.write_text("outside")
     entries[0]["Target"] = str(outside)
     path.write_text(__import__("json").dumps(entries))
+    monkeypatch.setattr(artifacts, "HISTORICAL_ARCHIVE_INVENTORY_SHA256", checksum(path))
     with pytest.raises(DiagnosticError, match="ARCHIVE_PATH_INVALID"):
         archive(custody)
 
@@ -132,17 +105,24 @@ def test_default_preflight_never_calls_live_or_worker_dispatch(monkeypatch, tmp_
     def no_db_preflight(args, limits, origin):
         assert args.mode == "preflight"
         calls.append("preflight")
-        return dict(python="synthetic", platform="Windows", dependencies={}, provenance={})
+        return dict(
+            python="synthetic",
+            platform="Windows",
+            dependencies={},
+            provenance={},
+            input_binding={"synthetic": True},
+        )
 
     def forbidden(*args, **kwargs):
         raise AssertionError("Worker dispatch in default mode")
 
     monkeypatch.setattr(cli, "preflight", no_db_preflight)
+    monkeypatch.setattr(cli, "capture_custody", lambda *args: {"synthetic": True})
     monkeypatch.setattr("nfl_quant.diagnostics.remediation_profiling.supervisor.spawn", forbidden)
     with no_database():
         result = cli.main(["--output", str(tmp_path / "output"), "--repo-root", str(REPO)])
     assert result == 0 and calls == ["preflight"]
-    assert "PASS preflight" in capsys.readouterr().out
+    assert "PREFLIGHT_PASS preflight" in capsys.readouterr().out
     assert read_json(tmp_path / "output/profiling_summary.json")["live_executed"] is False
 
 
@@ -152,7 +132,7 @@ def test_preflight_has_active_engine_tripwire(monkeypatch, tmp_path):
     def attempted_engine(repo):
         engine.build_engine()
 
-    monkeypatch.setattr(cli, "provenance", attempted_engine)
+    monkeypatch.setattr(artifacts, "provenance", attempted_engine)
     args = cli.parser().parse_args(["--repo-root", str(REPO), "--archive-root", str(tmp_path)])
     limits, origin = cli.configuration(args)
     with pytest.raises(SafetyViolation, match="NO_DATABASE_TRIPWIRE"):
@@ -168,7 +148,6 @@ def test_secret_safe_failure_artifact(monkeypatch, tmp_path, capsys):
     output = capsys.readouterr()
     assert "SECRET" not in output.out + output.err
     summary = read_json(tmp_path / "output/profiling_summary.json")
-    assert summary == dict(
-        complete=False, mode="preflight", status="INCOMPLETE", error="DIAGNOSTIC_FAILURE"
-    )
+    assert summary["complete"] is False and summary["status"] == "INCOMPLETE"
+    assert summary["error"] == "DIAGNOSTIC_FAILURE"
     assert artifacts.inventory(tmp_path / "output")

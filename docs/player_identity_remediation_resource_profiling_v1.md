@@ -1,6 +1,6 @@
-# Resource Profiling & Bottleneck Attribution V1 — PP-03 CP3.3b.8B.1
+# Resource Profiling & Bottleneck Attribution V1 â€” PP-03 CP3.3b.8B.1
 
-Status: measurement harness, PROF-01 only. CRD-F012 and CRD-F013 remain **OPEN**.
+Status: PROF-01.1 offline safety hardening of published PR #50. CRD-F012 and CRD-F013 remain **OPEN**.
 No operational apply, optimization, ingestion, schema change, external retrieval, or live
 profiling is part of this implementation gate. No new packages are required.
 
@@ -44,56 +44,194 @@ Default mode: `preflight`. There is no automatic progression between live batche
 | profile | Same workload plus reversible stage/hash/adapter wrappers | Explicit read-only only |
 | targeted | Explicit `pbp-batches` selection after completed profile review; repeat accepted bounded discovery to inspect PBP batch variability | Explicit read-only only |
 
-The parent serially spawns workers with the current interpreter and worktree `PYTHONPATH`.
-On Windows the venv launcher PID may differ from the worker PID: a private worker handshake
-identifies the actual Python process. Parent samples include the counter PID. Child stdout
-and stderr are discarded; safe structured outcomes are persisted instead of raw exceptions.
-No-driver modes install engine construction, engine connection, socket and PlayerStore
-tripwires. They neither resolve database settings nor construct a database engine.
+The parent serially creates a fresh contained worker with the current interpreter and
+isolated-worktree `PYTHONPATH`. On Windows the venv launcher and actual Python worker may
+have different PIDs; both are recorded. Only the actual worker is sampled. Child stdout
+and stderr are discarded in favor of fixed safe structured diagnostics.
 
-Each live invocation must supply **all four** limits: `--wall-seconds`, `--process-mib`,
-`--available-mib`, `--sample-ms`. Finite positive values are required, sample interval is
-10–10000 ms, and at most 100000 nominal samples are allowed. These are operator-selected
-diagnostic safeguards, **not accepted production performance budgets**. The memory guard
-checks working set and private bytes. Sampling cannot guarantee capture of every transient
-spike. No-DB synthetic defaults are 60 seconds, 2048 MiB process, 64 MiB available floor,
-25 ms sampling; those values must never be inferred as live acceptance thresholds.
+Each future live invocation requires all four resource limits (`--wall-seconds`,
+`--process-mib`, `--available-mib`, `--sample-ms`) **and** an explicit bounded
+`--startup-seconds`. Values must be finite and positive; sampling is 10â€“10000 ms and
+nominal samples are capped at 100000. These are operator-selected diagnostic safeguards,
+not accepted production budgets. Offline defaults remain 60s / 2048 MiB / 64 MiB / 25ms,
+with a 10s synthetic startup deadline.
 
-The parent detects wall/memory/floor violations, signals cooperative cancellation, allows
-0.5 seconds for cleanup, terminates the actual worker if needed, waits up to five seconds,
-and verifies termination. An unknown/unverified worker or monitor failure cannot be a
-completed measurement. No partial report is authoritative: `profiling_summary.json` and
-the parent's `measurement_status.json` must both say `complete: true`. A terminated worker
-may leave diagnostic fragments or a report produced before the guard decision; those are
-incomplete evidence. No expensive fallback or retry occurs.
+No-database modes retain engine-construction, connection, network and PlayerStore
+tripwires across parent execution and finalization; synthetic workers retain their own
+tripwires. Custody capture is itself a no-database operation.
+
+## PROF-01.1 â€” PH-F001 monitored startup and local single flight
+
+Before any worker can resolve operational settings, construct an engine or start discovery:
+
+1. The parent validates limits and, for live modes, exclusively acquires the local lease.
+2. It checks the current system-memory floor before creating any worker.
+3. It creates a Windows Job Object with KILL_ON_JOB_CLOSE, no breakaway permission and a
+   non-inherited job handle. The launcher is created **suspended**, assigned and checked
+   for job membership, then resumed. Assignment/resume failure has no uncontained fallback.
+4. The worker publishes PID, run token and private job-file SHA256, then waits at a bounded
+   barrier. It has not imported the accepted workload or resolved operational settings.
+5. The parent verifies the handshake/job binding, opens the actual worker's native monitoring
+   handle, verifies job membership and samples working set/private bytes/native lifetime peak/
+   system memory/CPU. It rechecks the startup deadline after potentially slow counter reads.
+6. Only after those checks pass does the parent atomically publish the matching start release.
+7. The worker checks cancellation, verifies accepted and diagnostic bytes **before accepted
+   workload imports**, captures worker-initial custody and compares it with the parent
+   binding. It checks cancellation immediately before engine construction and discovery.
+
+Missing/delayed handshakes, handle failure, cancellation and startup timeout never release
+the barrier. Launcher exit is not evidence of descendant termination. Failure cleanup first
+requests cooperative cancellation (0.5s), then terminates the entire Job Object if necessary
+and checks that it has no active processes (up to 5s). A known actual worker additionally
+requires a signaled native process handle, with a bounded wait for the small gap between
+job accounting and process-handle signaling. Unknown PID cleanup can be proved by an empty
+contained tree, but cannot establish worker identity or successful measurement startup.
+The status records the termination basis, identity, barrier, process-tree and native-worker
+results independently. Any unverified result remains incomplete.
+
+Normal shutdown also allows a bounded native-signal/job-accounting drain after launcher
+exit: cancellation prevents further work, and both proofs must arrive. A descendant still
+alive after that drain is stopped and the run remains incomplete. This handles Windows
+accounting lag without treating launcher exit itself as proof. Native signaling and job
+termination checks are bounded individually; this is not a hard real-time shutdown deadline.
+
+Closing the last non-inherited job handle kills its assigned descendants, including on
+parent exit. This is **lifecycle containment**, not an OS memory/CPU limit. No completion
+seal exists after an abrupt parent interruption. A pre-assignment suspended launcher has
+not executed workload instructions; interrupted or uncertain ownership still requires
+manual recovery rather than a cleanup-success claim.
+
+Live single flight uses CREATE_NEW and an exclusive Windows file handle at:
+`<canonical settings root>\tmp\profiling-locks\<settings-root SHA256>.lock`.
+It serializes independent live invocations using that canonical settings directory, including
+its path aliases, without resolving database settings or using PostgreSQL advisory locks.
+Preflight and self-test do not acquire a live lease. Normal verified cleanup deletes only
+the still-owned file object; uncertain cleanup or abrupt interruption leaves the marker.
+Existing/unknown markers are never automatically deleted, stolen or overwritten.
+
+Recovery is manual: preserve the marker and run outputs; inspect the recorded owner PID,
+run token/job name and private `_launcher.json`/`_worker_pid.json`. A sharing denial is
+not permission to delete a marker. Account for PID reuse and verify that the owner and
+contained descendants have stopped. If this cannot be established, retain the marker and
+do not start another live invocation. Only after independent verification may an operator
+preserve/rename the stale marker and explicitly retry. There is no force-unlock option.
+This is local settings-directory exclusion, not operator authentication, distributed
+exclusion, DB-target equivalence across different configuration directories, or protection
+against external writers.
+
+## PROF-01.1 â€” PH-F002 final resource reconciliation
+
+The guard checks current working set, current private bytes, native **lifetime working-set
+high-water mark**, available physical memory and elapsed wall time. A confirmed native
+peak at/above the process budget invalidates a measurement even after current working set
+falls. Every confirmed violation is retained, including simultaneous wall and memory
+violations; later lower observations cannot clear one.
+
+After verified termination it reconciles the last parent sample, parent extrema across all
+samples, the final worker-native checkpoint, post-exit native counters where available,
+all earlier violations and total observed elapsed time. Invalid/missing required observations
+produce UNVERIFIED, never zero substitution. Post-exit unavailability is explicit `null`.
+A verified last parent sample and final worker checkpoint can establish the resource gate
+when post-exit counters are unavailable; the optional native counters are still reported.
+
+The root wall clock includes parent preflight, worker startup/work, custody verification,
+substantive artifact persistence and integrity checking through the final reconciliation
+checkpoint. Each worker's own invocation elapsed time is separate from that overall budget,
+so synthetic overhead deltas do not accidentally include earlier workers. The final completion
+seal's own write is excluded from its recorded checkpoint; persistence failure produces no
+valid seal. This remains a **sampled diagnostic guard**, not hard real-time or hard OS
+resource enforcement. There is no exact transient private-byte peak, job-wide memory budget,
+allocation measurement from peak subtraction, or accepted production SLO.
+
+## PROF-01.1 â€” PH-F003 custody, completion and targeted prerequisites
+
+Historical archive identity is anchored to the inventory SHA256 recorded by accepted PROF-01:
+`545dc63bc46a242473d10c84f30a15ff7153d5ea6827211e31e4a41e283ce83a`.
+A newly authored inventory is not independent proof of historical provenance. Its exact
+nine-file population, sizes and checksums must match. The archive is never regenerated.
+
+Custody binds the accepted source bytes/import origins, diagnostic file population/bytes,
+HEAD, inventory identity, all nine archive objects, exact archived selections/filter and
+validated reference reports. Boundaries are parent initial preflight, worker initial,
+worker post-workload final and parent final verification. The parent checks again immediately
+before the final seal, after substantive artifact persistence, and verifies artifact integrity.
+A changed archive, source or diagnostic implementation produces CUSTODY_FAILURE. These are
+boundary integrity checks, not continuous filesystem immutability or cryptographic
+authentication against a privileged local actor.
+
+The new diagnostic run receipt is `profiling_run_v1_1`; accepted business fingerprints and
+discovery contracts are unchanged. `measurement_summary.json` preserves measured evidence.
+`artifact_inventory.json` hashes all public substantive artifacts, excluding itself, the
+final root `profiling_summary.json` seal and private IPC. The seal binds the inventory,
+input custody, reconciled resources and gate fields with a separate unkeyed diagnostic
+digest, avoiding a self-hash cycle. The seal is required; a partial discovery report alone
+never establishes completion. These checks provide integrity/consistency, not signatures.
+
+| Field | Meaning |
+| --- | --- |
+| measurement_completed | Workload/measurement artifacts completed, independently of acceptance gates |
+| measurement_artifacts_status | Required worker artifact population present, or incomplete |
+| worker_termination_verified | Empty containment plus native worker signaling when identified |
+| monitoring_status | Startup/monitoring contract verified, or unverified |
+| resource_reconciliation_status | VERIFIED, VIOLATED or UNVERIFIED (NOT_APPLICABLE for no-worker preflight) |
+| input_custody_status | VERIFIED, FAILED or UNVERIFIED across the custody boundaries |
+| semantic_comparison_status | MATCH, REVIEW_REQUIRED or NOT_AVAILABLE; preflight is NOT_APPLICABLE |
+| complete | Measurement integrity gates passed; may still require semantic review |
+| progression_eligible | Integrity passed and semantics match; always false for no-database modes |
+| automatic_progression | Always false; no execution authorization is inferred |
+
+Preflight has `measurement_completed=false` and no worker termination claim; its successful
+verification is `PREFLIGHT_PASS`. For completed workers, the console/exit contract is:
+
+| Outcome | Exit | Meaning |
+| --- | --- | --- |
+| COMPLETE_MATCH | 0 | Completed, all integrity gates verified, semantic match |
+| COMPLETE_REVIEW_REQUIRED | 2 | Completed valid diagnostic evidence with differing semantics; stop for review |
+| INCOMPLETE | 1 | Missing/failed measurement, monitoring, termination or resource guarantee |
+| CUSTODY_FAILURE | 3 | Archive/implementation/artifact custody failed; preserve evidence and stop |
+
+PREFLIGHT_PASS also exits 0. Configuration/output failures exit 1. Semantic differences
+retain their exact differing surfaces and original artifacts. They are neither forced to
+historical equality nor automatically attributed to database drift/instrumentation defects.
+
+Targeted mode remains explicitly selected and conditional. It requires a valid prior
+`profile` completion seal, exact required artifact population/checksums, current diagnostic/
+accepted provenance, matching custody at every boundary, worker-result/measurement consistency,
+verified startup/termination, independently recomputed resource reconciliation and accepted
+semantic validation/comparison. The prior profile must have MATCH and progression eligibility;
+review confirmation does not override REVIEW_REQUIRED or failed gates. A local
+`--review-confirmed` flag is an operator assertion, not authentication. Public live targeted
+mode rejects synthetic-profile receipts. Offline tests exercise valid synthetic proof sets
+through an explicitly synthetic validator context only. A JSON containing mode/complete flags
+does not trigger discovery or satisfy these prerequisites.
 
 ## Exact accepted call path and observable boundaries
 
 `discovery.discover` validates scope, then:
 
-1. `evidence.load_evidence` → checked local bytes → parse/structured records →
-   `identity_projection`/record fingerprints → identity indexes; `record_identifiers` and
+1. `evidence.load_evidence` â†’ checked local bytes â†’ parse/structured records â†’
+   `identity_projection`/record fingerprints â†’ identity indexes; `record_identifiers` and
    `relevant_identity_records` expand the external closure.
-2. `engine.connect` → REPEATABLE READ transaction → READ ONLY → unchanged 15s statement
-   and 2s lock timeouts → `SHOW` verification of read-only and isolation.
-3. `synchronization.source.load_inputs` → RUN_SQL/ROWS_SQL →
-   `verify_player_stats_raw` → `adapt_player_stats`/`semantic_hash` (including accepted
-   signed-zero compatibility) → all MAPPINGS_SQL/PLAYERS_SQL → weekly/snapshot direct
-   DEPTH_SQL → weekly/snapshot reverse DEPTH_SQL → dedup/`adapt_depth_chart` validation
-   → compact crosswalk projection → GAMES_SQL/TEAMS_SQL.
-4. `synchronization.plan.build_plan` → source grouping/game-team diagnostics → ordered
-   crosswalk and forward/reverse/owner indexes → full candidates → candidate filtering →
-   relevant identity inventory → snapshot construction/hash → final normalization and
+2. `engine.connect` â†’ REPEATABLE READ transaction â†’ READ ONLY â†’ unchanged 15s statement
+   and 2s lock timeouts â†’ `SHOW` verification of read-only and isolation.
+3. `synchronization.source.load_inputs` â†’ RUN_SQL/ROWS_SQL â†’
+   `verify_player_stats_raw` â†’ `adapt_player_stats`/`semantic_hash` (including accepted
+   signed-zero compatibility) â†’ all MAPPINGS_SQL/PLAYERS_SQL â†’ weekly/snapshot direct
+   DEPTH_SQL â†’ weekly/snapshot reverse DEPTH_SQL â†’ dedup/`adapt_depth_chart` validation
+   â†’ compact crosswalk projection â†’ GAMES_SQL/TEAMS_SQL.
+4. `synchronization.plan.build_plan` â†’ source grouping/game-team diagnostics â†’ ordered
+   crosswalk and forward/reverse/owner indexes â†’ full candidates â†’ candidate filtering â†’
+   relevant identity inventory â†’ snapshot construction/hash â†’ final normalization and
    synchronization fingerprint. `hashing.canonical_json` performs existing normalization,
    serialization, UTF-8 encoding and SHA256 via `build_source_record_hash`.
-5. `crosswalk.investigate` → `repository.aliases`, `depth_records`, `bounded`, PLAYERS
-   → external closure fixed point. `dependencies.discover_dependencies` → FK catalog,
-   quoted scoped FK counts, RLS visibility → `reachability.prove_empty_statistics_path`.
-6. `dependencies.raw_references` → six basic RAW aggregates →
-   `pbp_references.inspect_pbp` → existing 2000-row keyset queries/savepoints → field
+5. `crosswalk.investigate` â†’ `repository.aliases`, `depth_records`, `bounded`, PLAYERS
+   â†’ external closure fixed point. `dependencies.discover_dependencies` â†’ FK catalog,
+   quoted scoped FK counts, RLS visibility â†’ `reachability.prove_empty_statistics_path`.
+6. `dependencies.raw_references` â†’ six basic RAW aggregates â†’
+   `pbp_references.inspect_pbp` â†’ existing 2000-row keyset queries/savepoints â†’ field
    states/eligibility/occurrence/version/play accounting and accepted diagnostics.
-7. Connection closes. Candidate-local `crosswalk.connected` → `classification.classify`
-   (including existing evidence assertions) → compact report normalization → existing
+7. Connection closes. Candidate-local `crosswalk.connected` â†’ `classification.classify`
+   (including existing evidence assertions) â†’ compact report normalization â†’ existing
    discovery digest. Diagnostic validation/comparison/output follow outside that snapshot.
 
 Source inspection establishes this call graph and its materialization boundaries; it does
@@ -148,7 +286,7 @@ object-size totals or whole-discovery tracemalloc are collected.
 
 The query inventory uses Q_RUN, Q_OBSERVATIONS, Q_ALL_MAPPINGS, Q_ALL_PLAYERS, Q_GAMES,
 Q_TEAMS, per-era Q_DEPTH_*_direct/reverse/closure, Q_ALIASES, Q_OWNERS, Q_FK_CATALOG,
-Q_FK_COUNTS, Q_RLS, Q_RAW_1…6 and Q_PBP_KEYSET. It records component, relations, pagination,
+Q_FK_COUNTS, Q_RLS, Q_RAW_1â€¦6 and Q_PBP_KEYSET. It records component, relations, pagination,
 execute counts and consumed populations. SQL parameters/RAW payloads/arbitrary ingestion
 parameters/URLs/credentials are not logged. Known SQL is matched exactly after whitespace
 and expanding-placeholder normalization; only accepted quoted FK count shapes are dynamic.
@@ -213,20 +351,21 @@ Every invocation requires a **new** output directory. Existing directories/files
 and output under the acceptance archive or tracked repository content is forbidden.
 Default output is ignored `tmp/profiling-<uuid>`. Nothing overwrites an archive.
 
-Root: `preflight.json`, `environment.json`, `profiling_summary.json`, `artifact_inventory.json`;
+Root: `preflight.json`, `environment.json`, `measurement_summary.json`, `custody_verification.json`,
+`profiling_summary.json` (final seal), `artifact_inventory.json`;
 self-test adds `self_test.json` and unwrapped/minimal/instrumented directories.
 Each worker has `stage_metrics.json`, `memory_samples.json`, `sql_summary.json`,
 `pbp_batch_metrics.json`, `semantic_comparison.json`, `discovery_report.json`,
 `query_inventory.json`, `worker_result.json`, `measurement_status.json` where reached.
 The inventory records sizes/SHA256s of all completed artifacts except its own
-self-referential checksum and private `_` IPC files. Synthetic evidence is local fixture
+self-referential checksum, final root completion seal, and private `_` IPC files. Synthetic evidence is local fixture
 data only. No full synchronization artifact or RAW inventory is produced.
 
-Console output is compact PASS/INCOMPLETE plus mode/output location. A live PASS means a
-completed **measurement**, not accepted semantic equivalence; inspect the comparison.
+Console output uses the distinct v1.1 outcomes and exits documented above, plus mode/output
+location. A completed review-required measurement is preserved but cannot progress.
 Any failure, unverified termination, partial artifact, guard violation, semantic difference
 or missing protection is a stopping condition. Do not retry automatically or increase
-timeouts/caps. The targeted mode requires an explicit completed-profile path, review
+timeouts/caps. The targeted mode requires a verified eligible profile artifact set, explicit review
 confirmation and `pbp-batches`; it repeats the accepted full scope under the same original
 PBP bounds and operator budgets. It is not a PBP-only alternative resolver or optimization.
 Read-only EXPLAIN without execution may be proposed after reviewing measurements; query
@@ -234,11 +373,10 @@ plans are not collected here and EXPLAIN ANALYZE is never automatic.
 
 ## PowerShell runbook
 
-Use the reviewed isolated worktree and existing root venv. Run batches separately and
-review artifacts before the next batch. PROF-02/03/04 require later explicit authorization;
-the commands below are prepared instructions, **not executed at this checkpoint**.
-
-Common setup (no database access):
+Use the existing root venv and reviewed isolated worktree. These are separate operator batches;
+PROF-02/03/04 remain prepared instructions, **not executed in PROF-01.1**. A nonzero exit
+always stops progression, while exit 2 preserves the distinction of completed review-required
+evidence. A zero exit is not operational authorization.
 
 ```powershell
 $Root = 'D:\PycharmProjects\NFLQuant'
@@ -248,67 +386,81 @@ $Cli = Join-Path $Worktree 'scripts\diagnostics\profile_player_identity_remediat
 $Archive = Join-Path $Root 'outputs\player_identity\acceptance\cp3363'
 $env:PYTHONPATH = Join-Path $Worktree 'src'
 Set-Location $Root
+
+function Assert-ProfilingGate {
+    param([int]$Code, [string]$Label)
+    switch ($Code) {
+        0 { return }
+        2 { throw "$Label completed; semantic review required. Preserve artifacts and stop." }
+        3 { throw "$Label custody failure. Preserve artifacts and stop." }
+        default { throw "$Label incomplete. Preserve artifacts; do not retry automatically." }
+    }
+}
 ```
 
-### PROF-01 — no-database provenance and instrumentation
+### PROF-01.1 â€” no-database preflight and fresh synthetic acceptance
 
-Prerequisites: accepted git objects, all nine archived files, Windows native counters, existing
-root venv. The default invocation is also preflight. Outputs below must not already exist.
-Expected: `PASS preflight`, `PASS self-test`, complete summaries, three semantically equal
-synthetic workers. Any INCOMPLETE/nonzero exit stops this gate.
+Prerequisites: accepted git objects, pinned nine-file archive, Windows native APIs, existing
+venv. Each output path must be new. Expected console outcomes: `PREFLIGHT_PASS preflight`
+and `COMPLETE_MATCH self-test`. Verify the final seals, all custody/resource gates and three
+matching synthetic workers. Do not overwrite `prof01-reviewed` or `self-test-reviewed`.
 
 ```powershell
-$Prof01 = Join-Path $Worktree ('tmp\prof01-' + [guid]::NewGuid().ToString('N'))
+$Prof01 = Join-Path $Worktree ('tmp\prof011-' + [guid]::NewGuid().ToString('N'))
 & $Python $Cli preflight --repo-root $Worktree --settings-root $Root `
   --archive-root $Archive --output $Prof01
-if ($LASTEXITCODE -ne 0) { throw 'PROF-01 preflight failed' }
-$SelfTest = Join-Path $Worktree ('tmp\self-test-' + [guid]::NewGuid().ToString('N'))
+Assert-ProfilingGate -Code $LASTEXITCODE -Label 'PROF-01.1 preflight'
+
+$SelfTest = Join-Path $Worktree ('tmp\self-test-prof011-' + [guid]::NewGuid().ToString('N'))
 & $Python $Cli self-test --repo-root $Worktree --settings-root $Root `
   --archive-root $Archive --output $SelfTest
-if ($LASTEXITCODE -ne 0) { throw 'Synthetic instrumentation gate failed' }
+Assert-ProfilingGate -Code $LASTEXITCODE -Label 'PROF-01.1 synthetic acceptance'
 ```
 
-### PROF-02 — future fresh baseline
+### PROF-02 â€” future baseline, not executed
 
-Prerequisites: reviewed PROF-01 artifacts and explicit live authorization. Choose limits
-for this diagnostic execution; these prompts deliberately provide no accepted live budget.
-Expected: measurement complete, verified protections/termination and reviewed comparison.
-Stop on any incomplete or differing surface; preserve all artifacts.
+Prerequisites: reviewed PROF-01.1, explicit later live authorization, no unresolved lease,
+and operator-selected diagnostic limits. All five values below are required for live modes.
+No accepted production budget is supplied by this runbook. Verify the matched semantic
+comparison, custody, native termination and reconciled resources before requesting another
+batch. Even a completed measurement with differences stops for review.
 
 ```powershell
-$Wall = [double](Read-Host 'Diagnostic wall budget in seconds')
-$ProcessMiB = [double](Read-Host 'Diagnostic process memory budget in MiB')
-$AvailableMiB = [double](Read-Host 'Minimum available system physical memory in MiB')
+$Wall = [double](Read-Host 'Diagnostic overall wall budget in seconds')
+$ProcessMiB = [double](Read-Host 'Diagnostic worker memory budget in MiB')
+$AvailableMiB = [double](Read-Host 'Minimum available physical memory in MiB')
 $SampleMs = [double](Read-Host 'Diagnostic sampling interval in milliseconds')
+$Startup = [double](Read-Host 'Bounded monitored-start timeout in seconds')
 $Limits = @('--wall-seconds', $Wall, '--process-mib', $ProcessMiB,
-            '--available-mib', $AvailableMiB, '--sample-ms', $SampleMs)
+            '--available-mib', $AvailableMiB, '--sample-ms', $SampleMs,
+            '--startup-seconds', $Startup)
+
 $Baseline = Join-Path $Worktree ('tmp\prof02-' + [guid]::NewGuid().ToString('N'))
 & $Python $Cli baseline --repo-root $Worktree --settings-root $Root `
   --archive-root $Archive --output $Baseline @Limits
-if ($LASTEXITCODE -ne 0) { throw 'PROF-02 incomplete: review artifacts; do not retry' }
+Assert-ProfilingGate -Code $LASTEXITCODE -Label 'PROF-02'
 ```
 
-### PROF-03 — future stage profile
+### PROF-03 â€” future detailed profile, not executed
 
-Prerequisites: completed/reviewed PROF-02, resolved stopping conditions, explicit authorization,
-operator-confirmed budgets and no concurrent profiling workload. Fresh worker, same accepted
-scope, same timeouts/caps. Review stage/query/memory/PBP metrics and comparison; do not infer
-causation solely from one inclusive timer or native lifetime peak.
+Prerequisites: reviewed completed baseline, resolved differences/stopping conditions,
+explicit authorization and confirmed limits. The accepted scope, SQL timeouts and PBP
+caps remain unchanged. No live semantic equivalence is established by PROF-01.1.
 
 ```powershell
 $Profile = Join-Path $Worktree ('tmp\prof03-' + [guid]::NewGuid().ToString('N'))
 & $Python $Cli profile --repo-root $Worktree --settings-root $Root `
   --archive-root $Archive --output $Profile @Limits
-if ($LASTEXITCODE -ne 0) { throw 'PROF-03 incomplete: review artifacts; do not retry' }
+Assert-ProfilingGate -Code $LASTEXITCODE -Label 'PROF-03'
 ```
 
-### PROF-04 — future explicitly selected bounded diagnostic
+### PROF-04 â€” future reviewed bounded diagnostic, not executed
 
-Prerequisites: completed PROF-03 and human review of its metrics/comparison; explicit later
-authorization to investigate PBP batch variability under the unchanged accepted scan cap.
-`--review-confirmed` records the operator assertion; it is not inferred from elapsed time.
-No arbitrary SQL/query-plan execution is supported. Stop on any incomplete run or unexplained
-semantic difference; do not implement optimizations in this batch.
+Prerequisites: intact v1.1 profile receipt/artifacts, verified provenance/custody/resources/
+termination, semantic MATCH and explicit human review plus separate execution authorization.
+The implementation revalidates those proofs before any worker creation. Review confirmation
+is not an identity credential. A failed/review-required prior profile cannot be bypassed by
+editing caller flags. No arbitrary SQL, EXPLAIN or alternate PBP scan is supported.
 
 ```powershell
 $Targeted = Join-Path $Worktree ('tmp\prof04-' + [guid]::NewGuid().ToString('N'))
@@ -316,7 +468,7 @@ $Targeted = Join-Path $Worktree ('tmp\prof04-' + [guid]::NewGuid().ToString('N')
   --reviewed-profile (Join-Path $Profile 'profiling_summary.json') `
   --repo-root $Worktree --settings-root $Root --archive-root $Archive `
   --output $Targeted @Limits
-if ($LASTEXITCODE -ne 0) { throw 'PROF-04 incomplete: review artifacts; do not retry' }
+Assert-ProfilingGate -Code $LASTEXITCODE -Label 'PROF-04'
 ```
 
 ## Hypotheses and decision boundary
@@ -338,7 +490,7 @@ No index, streaming, representation, hashing or incremental inventory redesign i
 here. Future changes require separate review and semantic/fingerprint equivalence evidence.
 Operational apply remains **NOT AUTHORIZED**. CP3.3b.8B.2 and 8C have not begun.
 
-## Realized PROF-01 validation — 2026-12-04
+## Realized PROF-01 validation â€” 2026-12-04
 
 Only no-database preflight, synthetic discovery and offline regression tests were executed.
 Reviewed artifacts are preserved under this worktree's ignored `tmp/prof01-reviewed` and
@@ -368,15 +520,18 @@ functionality, not live performance or a reliable overhead percentage.
 
 The full-suite warning is joblib's Windows physical-core detection fallback to logical
 cores; the environment was not modified to silence it. Git's existing LF/CRLF conversion
-notices are not whitespace-check failures. The new files have intent-to-add entries for
-reviewable unstaged diffs; no implementation content was staged, committed or pushed.
+notices are not whitespace-check failures. At the original PROF-01 validation point the
+19 files had intent-to-add entries. They were subsequently committed unchanged as
+`1060d4add392cb875d91c7082387188b50dcff25` and published in PR #50. PROF-01.1 continues
+on that published implementation; the earlier measurements below remain historical.
 Original draft bytes, staged empty blob, branch/HEAD, stash and other worktrees were
 preserved. Accepted production/migration files were not modified. PROF-02/03/04 were
 **NOT EXECUTED**. No operational database mutation or apply occurred.
 
 ## Implementation file inventory
 
-All 19 additions are confined to this isolated worktree:
+The original PROF-01 commit introduced these 19 files in the isolated worktree; the
+PROF-01.1 delta adds the lifecycle/completion controls and focused regression fixtures:
 
 - `docs/player_identity_remediation_resource_profiling_v1.md`
 - `scripts/diagnostics/profile_player_identity_remediation.py`
@@ -386,3 +541,80 @@ All 19 additions are confined to this isolated worktree:
 - Under `tests/diagnostics/remediation_profiling/`:
   `test_artifacts_cli.py`, `test_live_contracts_offline.py`, `test_metrics.py`,
   `test_supervisor.py`, `test_synthetic.py`.
+
+## PROF-01.1 regression coverage and realized offline gate â€” 2026-12-04
+
+PH-F001 is covered by deterministic supervisor cases and real Windows subprocess tests:
+delayed/missing handshake, unreleased barrier, slow/failed monitoring acquisition, startup
+timeout/cancellation, initial process/system-memory rejection, launcher exit before handshake
+and while a started worker remains alive, parent-monitor failure, normal accounting drain,
+last-job-handle close, verified termination and an independent second lease contender.
+Interrupted/unknown ownership is preserved rather than automatically removed; the live
+lease is retained if either tree or native-worker termination proof is uncertain.
+
+PH-F002 covers sampled working-set/private-byte violations; native lifetime peaks with
+lower current working sets; final-worker-only and post-exit-only violations; sticky earlier
+violations; simultaneous wall/native-peak violations; unavailable/invalid final counters;
+finalization wall expiration and successful reconciliation. Private-byte maxima remain
+observations, not claimed exact transient peaks.
+
+PH-F003 covers parent/worker archive disagreement, archive/diagnostic changes during work,
+pre-import byte binding, changes at the final preseal boundary, historical synthetic matches,
+completed review-required evidence, partial/missing measurement artifacts, tampered or
+incomplete prior-profile inventories/receipts, absent termination proof, provenance mismatch,
+resource flags contradicted by native observations, recomputed semantic differences and an
+explicitly reviewed valid synthetic proof set. Engine/network/PlayerStore tripwires remain.
+
+Final new output directories (relative to this worktree):
+
+- `tmp/prof011-preflight-release`: PREFLIGHT_PASS, exit 0.
+- `tmp/prof011-self-test-release`: COMPLETE_MATCH, exit 0; all three fresh workers verified
+  monitored startup, native/tree termination, resource reconciliation, every custody boundary
+  and unchanged semantic output. Its 41 public substantive artifacts verify against the
+  sealed inventory. No-database progression eligibility is false.
+- `tmp/prof011-regression-release`: retained local regression logs.
+
+The original `tmp/prof01-reviewed` and `tmp/self-test-reviewed` artifacts remain unchanged.
+Earlier PROF-01.1 smoke/intermediate directories are preserved, including an incomplete run
+that exposed the shutdown-accounting race; they are not accepted or reused for progression.
+The release run was a separately invoked offline acceptance after the fixes; no live
+workload or automatic live retry occurred.
+
+| Gate | Final PROF-01.1 result |
+| --- | --- |
+| Focused profiling harness | 126 passed (previous 61) |
+| Remediation | 711 passed, 21.52s |
+| Synchronization | 104 passed, 0.31s |
+| NFLverse ingestion | 189 passed, 0.81s |
+| Full pytest | 4124 passed, 1 known joblib warning, 73.43s |
+| Entire-worktree Ruff | All checks passed |
+| Focused format check | 24 files already formatted |
+| PowerShell runbook syntax | 5 blocks parsed successfully; no live commands executed |
+| Diff whitespace check | Passed |
+
+The known warning remains joblib's Windows physical-core detection fallback to logical
+cores. No environment change or dependency installation was made. Archive checks before and
+after acceptance matched all nine pinned objects and the inventory. Original checkout/draft/
+index/stash/other worktrees were preserved. Production, migrations, measurement wrappers,
+SQL allowlisting and business fingerprint algorithms are unchanged.
+
+The noisy synthetic triplet elapsed times were 2.620849200 / 2.647315700 / 2.696992300s
+(unwrapped/minimal/detailed), including common startup/custody/monitoring costs. Detailed
+minus unwrapped was 0.076143100s (ratio 1.029052835); this is not a live overhead estimate.
+The earlier PROF-01 timing observations above remain historical, not replaced by these.
+Local receipts record the reviewed parent HEAD and actual working-file byte hashes; the
+delivery commit is checked against those bytes. This is not live semantic equivalence.
+
+The hardening delta contains exactly these 16 files:
+
+- `docs/player_identity_remediation_resource_profiling_v1.md`
+- Under `src/nfl_quant/diagnostics/remediation_profiling/`: modified `artifacts.py`,
+  `catalog.py`, `cli.py`, `resources.py`, `supervisor.py`, `worker.py`; added `completion.py`
+  and `lifecycle.py`.
+- Under `tests/diagnostics/remediation_profiling/`: modified `test_artifacts_cli.py`,
+  `test_metrics.py`, `test_supervisor.py`; added `conftest.py`, `helper_lifecycle.py`,
+  `test_completion_custody.py`, `test_windows_lifecycle.py`.
+
+Zero PostgreSQL connections, database mutations, production behavior changes, external
+evidence retrieval or live profiling were performed. CRD-F012/F013 remain OPEN; no
+optimization or operational apply was implemented. CP3.3b.8B.2 has not begun.
