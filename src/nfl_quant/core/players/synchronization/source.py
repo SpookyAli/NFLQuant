@@ -1,7 +1,9 @@
 """Read-only pinned RAW/source context; no PlayerStore construction or identity writes."""
 
+from contextlib import contextmanager
 from math import copysign
 
+from psycopg import ServerCursor
 from sqlalchemy import String, bindparam, text
 
 from nfl_quant.ingestion.nflverse.depth_chart_contract import adapt_depth_chart
@@ -121,6 +123,139 @@ def verify_player_stats_raw(row):
     raise ValueError(error)
 
 
+_DEPTH_BATCH_SIZE = 2000
+
+
+def _close_depth_result(result, cursor, primary=None):
+    errors = []
+    if cursor is not None:
+        try:
+            # Public DBAPI close: SQLAlchemy's automatic close can suppress errors.
+            cursor.close()
+        except BaseException as exc:
+            errors.append(exc)
+    try:
+        result.close()
+    except BaseException as exc:
+        errors.append(exc)
+    try:
+        if result.closed is not True or (cursor is not None and cursor.closed is not True):
+            raise ValueError("Depth result local closure could not be verified")
+    except BaseException as exc:
+        errors.append(exc)
+    if primary is not None:
+        for error in errors:
+            primary.add_note(f"Depth result cleanup failed ({type(error).__name__})")
+    elif errors:
+        for error in errors[1:]:
+            errors[0].add_note(f"Additional depth cleanup failure ({type(error).__name__})")
+        raise errors[0]
+
+
+@contextmanager
+def _depth_result(connection, statement, parameters):
+    result = connection.execute(
+        statement,
+        parameters,
+        execution_options={"stream_results": True, "max_row_buffer": _DEPTH_BATCH_SIZE},
+    )
+    cursor = None
+    try:
+        cursor = result.cursor
+        if (
+            not isinstance(cursor, ServerCursor)
+            or not isinstance(cursor.name, str)
+            or not cursor.name
+            or cursor.withhold is not False
+            or cursor.closed is not False
+        ):
+            raise ValueError("Initial depth retrieval requires an open named psycopg server cursor")
+        yield result.mappings()
+        # An automatic close may have swallowed a DBAPI error during exhaustion.
+        if result.cursor is None and cursor.closed is not True:
+            raise ValueError("Depth cursor automatic closure failed")
+    except BaseException as exc:
+        _close_depth_result(result, cursor, exc)
+        raise
+    else:
+        _close_depth_result(result, cursor)
+
+
+def _retain_depth_rows(connection, statement, parameters, evidence, direct_espn=None):
+    with _depth_result(connection, statement, parameters) as result:
+        while True:
+            batch = result.fetchmany(_DEPTH_BATCH_SIZE)
+            if len(batch) > _DEPTH_BATCH_SIZE:
+                raise ValueError("Initial depth retrieval exceeded the fixed batch bound")
+            if not batch:
+                break
+            for row in batch:
+                key = (row["era"], row["raw_depth_chart_id"])
+                if direct_espn is not None:
+                    if row["espn_id"] is not None:
+                        direct_espn.add(row["espn_id"])
+                elif key in evidence and dict(evidence[key]) != dict(row):
+                    raise ValueError("Depth-chart evidence changed during discovery")
+                evidence[key] = row
+            del batch
+
+
+def _load_depth_crosswalk(connection, source_id, gsis_ids):
+    dialect = getattr(connection, "dialect", None)
+    if (
+        getattr(dialect, "name", None) != "postgresql"
+        or getattr(dialect, "driver", None) != "psycopg"
+        or getattr(dialect, "supports_server_side_cursors", None) is not True
+    ):
+        raise ValueError("Initial depth streaming requires PostgreSQL with psycopg server cursors")
+    evidence, direct_espn = {}, set()
+    for statement in DEPTH_SQL:
+        _retain_depth_rows(
+            connection,
+            statement,
+            dict(source_id=source_id, gsis_ids=gsis_ids, espn_ids=[]),
+            evidence,
+            direct_espn,
+        )
+    espn_ids = sorted(direct_espn)
+    for statement in DEPTH_SQL:
+        _retain_depth_rows(
+            connection,
+            statement,
+            dict(source_id=source_id, gsis_ids=gsis_ids, espn_ids=espn_ids),
+            evidence,
+        )
+    crosswalk = []
+    for key in sorted(evidence):
+        row = evidence[key]
+        if row["source_partition_season"] not in run_seasons(row["run_parameters"]):
+            raise ValueError("Depth-chart source/run season mismatch")
+        aware(row["run_finished_at"])
+        rebuilt = adapt_depth_chart(
+            row["raw_payload"],
+            source_partition_season=row["source_partition_season"],
+            observed_at=row["observed_at"],
+        )
+        for key in ("source_record_hash", "gsis_id", "espn_id"):
+            if row[key] != rebuilt[key]:
+                raise ValueError("Depth-chart crosswalk integrity mismatch")
+        crosswalk.append(
+            {
+                k: row[k]
+                for k in (
+                    "era",
+                    "raw_depth_chart_id",
+                    "source_partition_season",
+                    "source_record_hash",
+                    "ingestion_run_id",
+                    "gsis_id",
+                    "espn_id",
+                )
+            }
+        )
+    return crosswalk
+
+
 def load_inputs(connection, source_id, selections):
     """Verify complete run membership, then select explicit season slices."""
     positive(source_id, "source_id")
@@ -191,57 +326,7 @@ def load_inputs(connection, source_id, selections):
     mappings = [dict(r) for r in connection.execute(MAPPINGS_SQL).mappings().all()]
     players = [r["player_id"] for r in connection.execute(PLAYERS_SQL).mappings().all()]
     gsis_ids = sorted({r["source_player_id"] for r in rows if r["source_player_id"] is not None})
-    # Discover candidate ESPN IDs, then include every trusted reverse relationship,
-    # even when its GSIS does not occur in the selected player-stat snapshots.
-    direct = []
-    for statement in DEPTH_SQL:
-        direct.extend(
-            connection.execute(statement, dict(source_id=source_id, gsis_ids=gsis_ids, espn_ids=[]))
-            .mappings()
-            .all()
-        )
-    espn_ids = sorted({r["espn_id"] for r in direct if r["espn_id"] is not None})
-    evidence = {(r["era"], r["raw_depth_chart_id"]): r for r in direct}
-    for statement in DEPTH_SQL:
-        for row in (
-            connection.execute(
-                statement, dict(source_id=source_id, gsis_ids=gsis_ids, espn_ids=espn_ids)
-            )
-            .mappings()
-            .all()
-        ):
-            key = (row["era"], row["raw_depth_chart_id"])
-            if key in evidence and dict(evidence[key]) != dict(row):
-                raise ValueError("Depth-chart evidence changed during discovery")
-            evidence[key] = row
-    crosswalk = []
-    for key in sorted(evidence):
-        row = evidence[key]
-        if row["source_partition_season"] not in run_seasons(row["run_parameters"]):
-            raise ValueError("Depth-chart source/run season mismatch")
-        aware(row["run_finished_at"])
-        rebuilt = adapt_depth_chart(
-            row["raw_payload"],
-            source_partition_season=row["source_partition_season"],
-            observed_at=row["observed_at"],
-        )
-        for key in ("source_record_hash", "gsis_id", "espn_id"):
-            if row[key] != rebuilt[key]:
-                raise ValueError("Depth-chart crosswalk integrity mismatch")
-        crosswalk.append(
-            {
-                k: row[k]
-                for k in (
-                    "era",
-                    "raw_depth_chart_id",
-                    "source_partition_season",
-                    "source_record_hash",
-                    "ingestion_run_id",
-                    "gsis_id",
-                    "espn_id",
-                )
-            }
-        )
+    crosswalk = _load_depth_crosswalk(connection, source_id, gsis_ids)
     games = [
         dict(r)
         for r in connection.execute(

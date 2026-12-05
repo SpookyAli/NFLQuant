@@ -30,7 +30,7 @@ class Rows(Result):
         return iter(self.rows)
 
     def fetchmany(self, count):
-        return self.rows[:count]
+        return super().fetchmany(count)
 
     def one(self):
         assert len(self.rows) == 1
@@ -56,7 +56,7 @@ def fk(table="player_game_stats_version", schema="core", target="player", column
 
 
 class ReadEngine(Engine):
-    dialect = postgresql.dialect()
+    dialect = postgresql.psycopg.dialect()
 
     def __init__(self, inputs=None):
         super().__init__(data() if inputs is None else inputs)
@@ -76,7 +76,7 @@ class ReadEngine(Engine):
     def begin_nested(self):
         yield self
 
-    def execute(self, statement, parameters=None):
+    def execute(self, statement, parameters=None, *, execution_options=None):
         sql = " ".join(str(statement).split())
         params = parameters or {}
         if not sql.startswith(("SELECT", "SET", "SHOW")) or any(
@@ -119,7 +119,9 @@ class ReadEngine(Engine):
         elif "AS target_id" in sql:
             rows = [dict(target_id=i, matching_rows=self.counts.get(i, 0)) for i in params["ids"]]
         else:
-            result = super().execute(statement, parameters)
+            result = super().execute(statement, parameters, execution_options=execution_options)
+            if execution_options is not None:
+                return result
             return Rows(result.rows, result.scalar)
         self.calls.append((statement, copy.deepcopy(params)))
         return Rows(rows)
