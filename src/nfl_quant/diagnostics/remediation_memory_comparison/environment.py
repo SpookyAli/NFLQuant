@@ -11,6 +11,8 @@ from pathlib import Path
 
 from nfl_quant.diagnostics.remediation_profiling.resources import MemoryStatus
 
+_MEMORY_API_ERRORS = (AttributeError, OSError)
+
 
 def clock():
     return dict(utc=datetime.now(UTC).isoformat(), monotonic=time.perf_counter())
@@ -29,7 +31,7 @@ def memory():
         return observed
     try:
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    except AttributeError, OSError:
+    except _MEMORY_API_ERRORS:
         observed["limitation"] = "WINDOWS_MEMORY_API_UNAVAILABLE"
         return observed
 
@@ -45,7 +47,7 @@ def memory():
                 available_physical_bytes=status.available,
                 available_virtual_bytes=status.available_virtual,
             )
-    except AttributeError, OSError:
+    except _MEMORY_API_ERRORS:
         pass
 
     # This API reports kilobytes of physically installed RAM, not OS-usable RAM.
@@ -56,7 +58,7 @@ def memory():
         query.restype = ctypes.c_int
         if query(ctypes.byref(installed)) and installed.value > 0:
             observed["installed_physical_bytes"] = installed.value * 1024
-    except AttributeError, OSError:
+    except _MEMORY_API_ERRORS:
         pass
 
     if observed["os_usable_physical_bytes"] is None:

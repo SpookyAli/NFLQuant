@@ -635,3 +635,47 @@ establish a separately approved disposable target. MEM-02C must verify actual dr
 remote portal cleanup, read-only/isolation/timeout enforcement and transactional equivalence.
 MEM-04A real comparison is later and separately authorized. CRD-F012 and CRD-F013 remain OPEN.
 Operational apply remains NOT AUTHORIZED.
+
+## PR #51 review follow-up — explicit QA scopes and Python grammar
+
+REC-08D.1 reproduced the original profiler failure from candidate execution head
+`73f3bc07cbb82135163d58ad2e4a5083bc617a9a`: the legacy SyntheticEngine cannot
+satisfy the new depth streaming dialect contract; discovery raises SOURCE_INTEGRITY_FAILURE.
+This is a cross-version test/runtime mismatch, not evidence that a real psycopg cursor fails.
+The 126 original-bound results and 215 comparative results remain historical evidence for
+their exact previously reviewed bytes. No historical receipt is rewritten.
+
+The PR review correction retains the declared Python >=3.12 grammar in environment.py by
+catching the same AttributeError/OSError tuple through a named constant. It does not alter
+observations, schema versions, performance thresholds or source.py. Grammar checks at 3.12
+and 3.13 do not assert full runtime compatibility of the repository on those interpreters.
+
+The root pytest configuration separates three scopes. It does not change pyproject.toml,
+pytest testpaths, the frozen legacy profiler, or any production source:
+
+| Scope | Invocation and meaning |
+| --- | --- |
+| Standard | `python -m pytest` or ordinary test paths in the candidate; both specialized directories are excluded before collection and reported as separate scopes. |
+| Original-bound | Run `tests/diagnostics/remediation_profiling` in an isolated original checkout at BASE, using the protected offline launcher and `--confcutdir` set to the original root; selecting it directly in the candidate raises a usage error. |
+| Evidence-bound comparative | Explicitly select `tests/diagnostics/remediation_memory_comparison` or nodes within it. Do not combine with standard paths. Missing required fixture evidence is a test failure/error, never an acceptance skip. |
+
+A standard PASS is not an acceptance result for either specialized scope. Keep and report
+separate suite results. All checkpoint validation uses the reviewed offline launcher, not
+an unclassified full pytest execution. The comparative suite retains its original test cases,
+fixture constraints and actual six-worker synthetic campaign. The new portable routing tests
+use only temporary miniature pytest trees, with no NFLQuant workload in their subprocesses.
+
+For new comparative QA, create a fresh disposable candidate checkout under the same workspace
+`tmp` directory (so the archive path resolution remains valid), with a NEW nested
+`tmp/mem02b-original-control` checkout at BASE. Use LF checkout settings; bind the exact revised
+diagnostic bytes in both arms. Do not reuse the REC-06C control overlay or its output directory.
+The existing pinned acceptance archives remain read-only prerequisites. Run the complete
+comparative suite with the protected launcher against a new exclusive pytest basetemp;
+validate the six registered receipts as SYNTHETIC_ONLY. This is not real PostgreSQL QA.
+The original-bound legacy suite remains runnable in the independent original checkout.
+
+The new QA scope tests, targeted hardware tests, scoped lint/format, standard collection and
+fresh comparative regression must be validated before claiming the PR compatibility correction
+accepted. The final diagnostic commit must be resolved again after review. Production C,
+the exact source patch, the historical profiler and performance arithmetic remain frozen.
+MEM-02C and MEM-04A still require separately reviewed authorization and evidence.
