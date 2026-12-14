@@ -46,7 +46,7 @@ class CoverageEngine(ReadEngine):
         self.pbp_rows = [pbp_row()]
         self.relation_counts = {}
 
-    def execute(self, statement, parameters=None):
+    def execute(self, statement, parameters=None, *, execution_options=None):
         params = parameters or {}
         sql = " ".join(str(statement).split())
         if statement is pbp_references.SCAN_SQL:
@@ -89,4 +89,4 @@ class CoverageEngine(ReadEngine):
                     for i in params["ids"]
                 }
             return Rows([dict(target_id=i, matching_rows=counts.get(i, 0)) for i in params["ids"]])
-        return super().execute(statement, parameters)
+        return super().execute(statement, parameters, execution_options=execution_options)

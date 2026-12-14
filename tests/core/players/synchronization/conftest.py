@@ -2,10 +2,16 @@
 
 import copy
 import json
+import subprocess
+import types
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from unittest.mock import Mock
 
 import pytest
+from psycopg import ServerCursor
+from sqlalchemy.dialects.postgresql.psycopg import PGDialect_psycopg
 
 from nfl_quant.core.players.synchronization import service, source
 from nfl_quant.ingestion.nflverse import repository
@@ -101,12 +107,26 @@ class Result:
     def __init__(self, rows=None, scalar=None):
         self.rows = [] if rows is None else rows
         self.scalar = scalar
+        self.position = 0
+        self.requests = []
+        self.returned = []
+        self.closed = False
 
     def mappings(self):
         return self
 
     def all(self):
         return self.rows
+
+    def fetchmany(self, count):
+        self.requests.append(count)
+        batch = self.rows[self.position : self.position + count]
+        self.position += len(batch)
+        self.returned.append(len(batch))
+        return batch
+
+    def close(self):
+        self.closed = True
 
     def one_or_none(self):
         return self.rows[0] if self.rows else None
@@ -118,9 +138,78 @@ class Result:
         return self.scalar
 
 
+class DepthResult(Result):
+    """Progressive synthetic cursor, never a database connection or buffering proof."""
+
+    def __init__(self, rows, *, streaming=False, **faults):
+        super().__init__(rows)
+        self.streaming = streaming
+        self.faults = faults
+        self.full_materializations = 0
+        self.server_cursor = Mock(spec=ServerCursor)
+        self.server_cursor.name = "synthetic_depth"
+        self.server_cursor.withhold = False
+        self.server_cursor.closed = False
+
+        def close_cursor():
+            if faults.get("cursor_close_error") is not None:
+                raise faults["cursor_close_error"]
+            self.server_cursor.closed = True
+
+        self.server_cursor.close.side_effect = close_cursor
+        self.cursor = self.server_cursor
+        if "cursor" in faults:
+            self.cursor = faults["cursor"]
+
+    def mappings(self):
+        if self.faults.get("mapping_error") is not None:
+            raise self.faults["mapping_error"]
+        return self
+
+    def all(self):
+        self.full_materializations += 1
+        if self.streaming:
+            raise AssertionError("Streaming depth path cannot materialize all rows")
+        return super().all()
+
+    def fetchmany(self, count):
+        if len(self.requests) + 1 == self.faults.get("fail_fetch_call", 1):
+            if self.faults.get("fetch_error") is not None:
+                raise self.faults["fetch_error"]
+        batch = super().fetchmany(count)
+        if self.faults.get("over_bound"):
+            return [None] * (count + 1)
+        if not batch and self.cursor is not None:
+            # Mimic SQLAlchemy detachment and suppression of an automatic close error.
+            try:
+                self.cursor.close()
+            except Exception:
+                pass
+            self.cursor = None
+        return batch
+
+    def close(self):
+        if self.faults.get("result_close_error") is not None:
+            raise self.faults["result_close_error"]
+        if self.cursor is not None:
+            try:
+                self.cursor.close()
+            except Exception:
+                pass
+            self.cursor = None
+        super().close()
+
+
 class Engine:
-    def __init__(self, inputs):
+    dialect = PGDialect_psycopg()
+
+    def __init__(self, inputs, source_module=None):
         self.inputs = inputs
+        self.source_module = source if source_module is None else source_module
+        self.execution_calls = []
+        self.depth_results = []
+        self.depth_populations = None
+        self.depth_faults = {}
         self.audits = []
         self.calls = []
         self.next_player = 1000
@@ -158,8 +247,10 @@ class Engine:
             self.inputs, self.audits = saved
             raise
 
-    def execute(self, statement, parameters=None):
+    def execute(self, statement, parameters=None, *, execution_options=None):
+        source = self.source_module
         params = parameters or {}
+        self.execution_calls.append((statement, copy.deepcopy(params), execution_options))
         sql = " ".join(str(statement).split())
         self.calls.append((statement, copy.deepcopy(params)))
         if sql == "SET TRANSACTION READ ONLY":
@@ -186,15 +277,24 @@ class Engine:
         if statement is source.TEAMS_SQL:
             return Result(self.inputs["teams"])
         if statement in source.DEPTH_SQL:
+            ordinal = sum(sql in source.DEPTH_SQL for sql, _ in self.calls) - 1
+            faults = self.depth_faults.get(ordinal, {})
+            if faults.get("execute_error") is not None:
+                raise faults["execute_error"]
             era = "weekly" if statement is source.DEPTH_SQL[0] else "snapshot"
-            return Result(
-                [
+            rows = (
+                self.depth_populations[ordinal]
+                if self.depth_populations is not None
+                else [
                     r
                     for r in self.inputs["crosswalk"]
                     if r["era"] == era
                     and (r["gsis_id"] in params["gsis_ids"] or r["espn_id"] in params["espn_ids"])
                 ]
             )
+            result = DepthResult(rows, streaming=execution_options is not None, **faults)
+            self.depth_results.append(result)
+            return result
         if statement is service.AUDIT_SQL:
             return Result(
                 [
@@ -296,3 +396,18 @@ def approval_for(plan):
             for c in plan["candidates"]
         ],
     )
+
+
+@pytest.fixture(scope="session")
+def original_source():
+    """Execute checksum-bound, unchanged Git source in a separate module namespace."""
+    baseline = "5237d85045a4138764ed06fc67b3eaa6aa67ca26"
+    path = "src/nfl_quant/core/players/synchronization/source.py"
+    blob = subprocess.check_output(["git", "show", f"{baseline}:{path}"])
+    assert sha256(blob).hexdigest() == (
+        "b143b823d8d9455c83c2e984ec6e8d21fa66db330c92ac578feaf9ff44fce9d9"
+    )
+    module = types.ModuleType("accepted_original_depth_source")
+    module.__file__ = f"{baseline}:{path}"
+    exec(compile(blob, module.__file__, "exec"), module.__dict__)
+    return module
