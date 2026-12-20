@@ -179,6 +179,8 @@ class Data:
                 raise ValueError("History window keys")
             for window, limit in dd.WINDOW_SIZES.items():
                 chosen = history if limit is None else history[-limit:]
+                if row[f"{window}_games"] != len(chosen):
+                    raise ValueError(f"{window} game count differs from bound history")
                 refs = row["history_lineage"][window]
                 if [key(ref) for ref in refs] != chosen:
                     raise ValueError("Target/future/player/season/window history mismatch")

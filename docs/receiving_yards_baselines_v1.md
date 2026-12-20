@@ -176,3 +176,36 @@ invocation compatibility, excluded database-creating fixtures, source/environmen
 inventory, documentation impact and proposed PA-08.1B instructions. Synthetic
 readiness is separate from independent review, owner acceptance of implementation
 and authorization for a real experiment.
+
+## F.R1 successor: contributor-count validation and artifact compatibility
+
+The accepted PA-08.1B/PA-08.1C results used the exact source bytes later preserved
+in historical commit `9c493cda74135d40151b6bfbc18f7323fb471449`. That commit, its fitted artifacts,
+locked selection and measured results remain unchanged. The historical validator
+could accept an inflated `season_games` value in a resealed synthetic report
+when the capped L3/L5 counts and actual contributors remained unchanged.
+
+The uncommitted F.R1 successor directly requires, for each window,
+`row[f"{window}_games"] == len(chosen)` after deriving the exact expected
+historical contributors. Mismatches raise `ValueError` before accepting a
+report. Existing type, lineage, temporal and analytical checks remain in place;
+valid empty, partial and full windows retain their original calculations.
+Cohorts, features, schemas, DR-10D policy and candidate configurations are
+unchanged. Successor `data.py` SHA-256:
+`ac79585d791fa7980bbc8c21cd69ab1446d918b3ca884759bf8190430be2cbfc`.
+The eventual additive corrective commit is pending review; this working-tree source is not the historical experiment
+source or the published PR head.
+
+Fitted artifacts bind the complete package runtime source identity. Therefore
+the unchanged historical B6:1000 artifact is expected to reject restoration
+under the successor code. Reproducing the accepted experiment requires the exact
+historical commit, original dependency environment, original bound inputs and
+unmodified fitted/selection artifacts. No source-hash rebinding, compatibility
+bypass, artifact regeneration, refitting or historical scoring is introduced.
+
+The prior F read-only audit found zero count discrepancies in the accepted REAL
+population: 43,936 rows and 131,808 window counts. This correction does not
+retroactively change the source that generated those results and establishes
+no new predictive performance, strict historical PIT or production readiness.
+New synthetic regression tests cover the counterexample, valid window boundaries,
+internally consistent incorrect counts and strict source-identity rejection.

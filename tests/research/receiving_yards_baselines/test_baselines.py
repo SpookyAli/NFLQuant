@@ -384,3 +384,89 @@ def test_frozen_configuration_preserves_json_value_types(fitted, field, bad):
     )
     with pytest.raises(ValueError, match="configuration"):
         Fitted.restore(json.dumps(payload))
+
+
+def test_inflated_season_count_rejected_with_unchanged_history(raw_reports):
+    parent, report = deepcopy(raw_reports)
+    row = next(r for r in report["rows"] if r["game_id"] == 6 and r["player_id"] == 1)
+    history_before = deepcopy(row["history_lineage"])
+    analytics_before = {k: v for k, v in row.items() if "_avg_" in k}
+    assert (row["l3_games"], row["l5_games"], row["season_games"]) == (3, 5, 5)
+    row["season_games"] = 6
+    report["dataset_fingerprint"] = build_source_record_hash(
+        {k: v for k, v in report.items() if k != "dataset_fingerprint"}
+    )
+    assert row["history_lineage"] == history_before
+    assert {k: v for k, v in row.items() if "_avg_" in k} == analytics_before
+    with pytest.raises(ValueError, match="season game count differs from bound history"):
+        Data.from_reports(parent, report, scope="SYNTHETIC")
+
+
+@pytest.mark.parametrize(
+    "history_games,expected",
+    [
+        (0, (0, 0, 0)),
+        (1, (1, 1, 1)),
+        (2, (2, 2, 2)),
+        (3, (3, 3, 3)),
+        (4, (3, 4, 4)),
+        (5, (3, 5, 5)),
+        (6, (3, 5, 6)),
+        (7, (3, 5, 7)),
+    ],
+)
+def test_valid_bound_history_counts_remain_accepted(raw_reports, history_games, expected):
+    context = Data.from_reports(*raw_reports, scope="SYNTHETIC")
+    row = next(r for r in context.rows if r["game_id"] == history_games + 1 and r["player_id"] == 1)
+    assert tuple(row[w + "_games"] for w in ("l3", "l5", "season")) == expected
+    assert tuple(len(row["history_lineage"][w]) for w in ("l3", "l5", "season")) == expected
+
+
+@pytest.mark.parametrize(
+    "actual_games,claimed_games,first_mismatch",
+    [
+        (1, 2, "l3"),
+        (2, 3, "l3"),
+        (3, 4, "l5"),
+        (4, 5, "l5"),
+        (5, 6, "season"),
+        (6, 5, "season"),
+        (7, 99, "season"),
+    ],
+)
+def test_internally_consistent_counts_must_match_bound_history(
+    raw_reports, actual_games, claimed_games, first_mismatch
+):
+    parent, report = deepcopy(raw_reports)
+    row = next(
+        r for r in report["rows"] if r["game_id"] == actual_games + 1 and r["player_id"] == 1
+    )
+    history_before = deepcopy(row["history_lineage"])
+    row.update(
+        l3_games=min(3, claimed_games),
+        l5_games=min(5, claimed_games),
+        season_games=claimed_games,
+    )
+    report["dataset_fingerprint"] = build_source_record_hash(
+        {k: v for k, v in report.items() if k != "dataset_fingerprint"}
+    )
+    with pytest.raises(
+        ValueError, match=rf"{first_mismatch} game count differs from bound history"
+    ):
+        Data.from_reports(parent, report, scope="SYNTHETIC")
+    assert row["history_lineage"] == history_before
+
+
+def test_fitted_artifact_rejects_a_different_runtime_source_identity(fitted, monkeypatch):
+    from nfl_quant.research.receiving_yards_baselines import models
+
+    original_document = fitted.document()
+    successor_runtime = models.runtime_identity()
+    previous_hash = successor_runtime["source"]["data.py"]
+    successor_runtime["source"]["data.py"] = "0" * 64 if previous_hash != "0" * 64 else "1" * 64
+    with monkeypatch.context() as patch:
+        patch.setattr(models, "runtime_identity", lambda: deepcopy(successor_runtime))
+        with pytest.raises(ValueError, match="environment/schema/configuration mismatch"):
+            Fitted.restore(original_document)
+    assert fitted.document() == original_document
+    assert Fitted.restore(original_document).document() == original_document
